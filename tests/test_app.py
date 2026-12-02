@@ -1,0 +1,549 @@
+"""view/app.py: discovery waits out the 60 s guard, price-to-beat polling, the clock check
+fails closed, alerts reach the notifier, a rejected key keeps the app alive.
+
+Fakes stand in for the book feed, spot feeds, notifier and SDK client; loops run on the
+virtual-time event loop, so minutes pass instantly and timings are exact.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import logging
+from decimal import Decimal
+
+import pytest
+from polymarket_us import RateLimitError
+
+from view.app import ERROR_RETRY_S, App
+from view.exchange import BookTop, PolymarketReader, PriorityLimiter, parse_market
+from view.feeds import SpotFeeds, SpotSample
+from view.markets import window_from_market
+from view.state import BOOK_CLOCK_SKEW, BOOK_CLOCK_UNCHECKED, BOOK_CONNECTED, BOOK_KEY_REJECTED
+from view.timeutil import iso_to_ms, ms_to_iso
+from tests.conftest import FakeClient, VirtualTimeLoop, load_fixture
+from tests.test_exchange import _resp
+
+W = iso_to_ms("2026-11-20T21:20:00Z")          # a window open
+BASE = load_fixture("market_resolved_btc_5m.json")["market"]
+
+
+def market(asset: str, open_ms: int, ptb: str | None) -> dict:
+    """A listed 5m Up/Down market for `asset` opening at `open_ms` (built from a real one)."""
+    m = copy.deepcopy(BASE)
+    t = m["assetPriceTerms"]
+    t["asset"]["symbol"] = asset.lower()
+    t["indexSymbol"] = {"BTC": "BRTI", "ETH": "ETHUSD_RTI"}[asset]
+    t["windowStart"] = ms_to_iso(open_ms)
+    t["windowEnd"] = ms_to_iso(open_ms + 300_000)
+    t["priceToBeat"] = None if ptb is None else {"value": ptb, "currency": "USD"}
+    t["settlementPrice"] = None
+    m["slug"] = f"{asset.lower()}-{open_ms}"
+    m["status"] = "MARKET_STATUS_OPEN"
+    return m
+
+
+# -------------------------------------------------------------------- fakes
+
+
+class FakeBooks:
+    def __init__(self) -> None:
+        self.desired: set[str] = set()
+        self.books: dict = {}
+        self.fresh: dict = {}
+        self.connected = False
+        self.connects = 0
+        self.key_rejected = False
+        self.runs = 0
+        self.reject_key = False
+
+    def set_markets(self, slugs) -> None:
+        self.desired = set(slugs)
+
+    def sample(self, slugs, now=None) -> dict:
+        return {s: self.fresh.get(s) for s in slugs}
+
+    async def run(self) -> None:
+        self.runs += 1
+        if self.reject_key:
+            self.key_rejected = True
+            return
+        self.connected, self.connects = True, self.connects + 1
+        await asyncio.Event().wait()
+
+
+class FakeSpots:
+    composite_mid = staticmethod(SpotFeeds.composite_mid)
+
+    def __init__(self) -> None:
+        self.rows: list[SpotSample] = []
+        self.connected = {"coinbase": True}
+
+    def sample(self, now=None) -> list[SpotSample]:
+        return self.rows
+
+    async def run(self) -> None:
+        await asyncio.Event().wait()
+
+
+class FakeNotifier:
+    def __init__(self) -> None:
+        self.levels: list = []
+        self.clocks: list = []
+
+    def level_alert(self, ev) -> None:
+        self.levels.append(ev.message)
+
+    def clock_alert(self, ev) -> None:
+        self.clocks.append(ev.say)
+
+
+def make_app(cfg, client, *, now_ms=None, loop_time=None):
+    """App wired to fakes. With `loop_time` (virtual loop), every clock shares it."""
+    if loop_time is not None:
+        start = now_ms
+        clock = lambda: int(start + loop_time() * 1000)                       # noqa: E731
+        reader = PolymarketReader(3, timeout_s=5, client=client, clock=loop_time, rate_limit_pause_s=15,
+                                  limiter=PriorityLimiter(3, clock=loop_time, normal_max_wait_s=15))
+        app = App(cfg, reader=reader, notifier=FakeNotifier(), books=FakeBooks(), spots=FakeSpots(),
+                  clock_ms=clock, mono=loop_time)
+    else:
+        t = {"now": now_ms}
+        reader = PolymarketReader(0.001, timeout_s=5, client=client)
+        app = App(cfg, reader=reader, notifier=FakeNotifier(), books=FakeBooks(), spots=FakeSpots(),
+                  clock_ms=lambda: t["now"])
+        app.t = t
+    return app
+
+
+def on_virtual_time(main):
+    loop = VirtualTimeLoop()
+    try:
+        return loop.run_until_complete(main(loop))
+    finally:
+        loop.close()
+
+
+# ----------------------------------------------------- discovery and the guard
+
+
+def test_discovery_after_rate_limit_waits_for_the_guard_then_sends_once(cfg, caplog) -> None:
+    """Revision 4. The first list request gets a 429. The retry 15 s later is the SAME URL,
+    so the guard refuses it without sending; discovery logs ONE line, sleeps until the
+    guard allows it, and sends it exactly once at >= 60 s. The loop never exits."""
+    sends: list[float] = []
+
+    async def main(loop):
+        listing = {"markets": [market("BTC", W, "58211.20"), market("ETH", W, "3000.00")]}
+        answers = iter([RateLimitError("slow down", response=_resp(429))] + [listing] * 10)
+
+        class Client(FakeClient):
+            async def get(self, path, *, query=None):
+                self.calls.append((path, query))
+                if path == "/v1/markets":
+                    sends.append(loop.time())
+                nxt = next(answers)
+                if isinstance(nxt, BaseException):
+                    raise nxt
+                return nxt
+
+        app = make_app(cfg, Client(), now_ms=W + 10_000, loop_time=loop.time)
+        task = asyncio.create_task(app._forever("discovery", app.discovery_step, None))
+        await asyncio.sleep(200)
+        alive = not task.done()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return app, alive
+
+    with caplog.at_level(logging.INFO, logger="view.app"):
+        app, alive = on_virtual_time(main)
+    assert alive
+    assert len(sends) == 2                                     # the failed one, then exactly one retry
+    assert sends[0] == pytest.approx(0, abs=0.01)
+    assert sends[1] >= 60 - 1e-6 and sends[1] == pytest.approx(60, abs=0.1)
+    refusals = [r for r in caplog.records if "identical query" in r.getMessage()]
+    assert len(refusals) == 1                                  # one line per wait, not a flood
+    failures = [r for r in caplog.records if "discovery failed" in r.getMessage()]
+    assert len(failures) == 1 and f"retrying in {ERROR_RETRY_S:g}s" in failures[0].getMessage()
+    assert set(app.current(W + 70_000)) == {"BTC", "ETH"}     # and the windows did arrive
+
+
+def test_discovery_range_is_grid_anchored_and_changes_each_slot(cfg) -> None:
+    app = make_app(cfg, FakeClient(), now_ms=W + 10_000)
+    a = app.discovery_range(W + 10_000)
+    assert a == app.discovery_range(W + 299_999)               # same slot: same URL
+    assert a[0] == W + 300_000 and a[1] == W + 60 * 60_000
+    assert app.discovery_range(W + 300_000)[0] == a[0] + 300_000
+
+
+async def test_maintenance_gap_is_logged_not_fatal(cfg, caplog) -> None:
+    app = make_app(cfg, FakeClient({"/v1/markets": {"markets": []}}), now_ms=W + 10_000)
+    with caplog.at_level(logging.WARNING, logger="view.app"):
+        delay = await app.discovery_step()
+    assert delay > 0 and "maintenance" in caplog.text
+    app.tick()
+    assert [c["status"] for c in app.snapshot_data["coins"]] == ["no_window"] * 4
+
+
+# ------------------------------------------------------------- price to beat
+
+
+def test_price_to_beat_slot_list_then_by_slug_until_found(cfg) -> None:
+    requests: list[tuple[float, str]] = []
+
+    async def main(loop):
+        polls = {"n": 0}
+
+        class Client(FakeClient):
+            async def get(self, path, *, query=None):
+                requests.append((loop.time(), path))
+                if path == "/v1/markets":
+                    return {"markets": [market("BTC", W, None)]}
+                polls["n"] += 1
+                return {"market": market("BTC", W, "58211.20" if polls["n"] >= 3 else None)}
+
+        app = make_app(cfg, Client(), now_ms=W, loop_time=loop.time)
+        app.track([window_from_market(parse_market(market("BTC", W, None)), cfg)[0]])
+        task = asyncio.create_task(app._forever("ptb", app.ptb_step, 1.0))
+        await asyncio.sleep(90)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return app
+
+    app = on_virtual_time(main)
+    assert requests[0][1] == "/v1/markets" and requests[0][0] >= 2 - 1e-6        # not before open + 2 s
+    by_slug = [t for t, p in requests if p.startswith("/v1/market/slug/")]
+    assert len(by_slug) == 3                                   # stopped as soon as it arrived
+    assert all(b - a >= 3 - 1e-6 for a, b in zip(by_slug, by_slug[1:]))         # >= poll_s apart
+    assert app.current(W + 30_000)["BTC"].price_to_beat == "58211.20"
+
+
+def test_price_to_beat_gives_up_after_60s(cfg) -> None:
+    requests: list[float] = []
+
+    async def main(loop):
+        class Client(FakeClient):
+            async def get(self, path, *, query=None):
+                requests.append(loop.time())
+                if path == "/v1/markets":
+                    return {"markets": [market("BTC", W, None)]}
+                return {"market": market("BTC", W, None)}
+
+        app = make_app(cfg, Client(), now_ms=W, loop_time=loop.time)
+        app.track([window_from_market(parse_market(market("BTC", W, None)), cfg)[0]])
+        task = asyncio.create_task(app._forever("ptb", app.ptb_step, 1.0))
+        await asyncio.sleep(200)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        app.tick(W + 61_000)
+        return app
+
+    app = on_virtual_time(main)
+    assert requests and max(requests) <= 60 + 1e-6
+    assert app.snapshot_data["coins"][0]["ptb_state"] == "given_up"
+
+
+# --------------------------------------------------------------- clock check
+
+
+@pytest.mark.parametrize(("series", "ok", "state"), [
+    ({"series": []}, False, BOOK_CLOCK_UNCHECKED),             # no candles: fail closed
+    ("skewed", False, BOOK_CLOCK_SKEW),                        # 20 s off: fail closed
+    ("good", True, BOOK_CONNECTED),
+])
+async def test_clock_check_fails_closed(cfg, series, ok, state) -> None:
+    now = W + 100_000
+    candle_ts = None if isinstance(series, dict) else \
+        {"skewed": (now - 20_000) // 1000 - 1, "good": now // 1000 - 2}[series]
+    answer = series if isinstance(series, dict) else {"series": [{
+        "asset": {"assetClass": "ASSET_CLASS_CRYPTO", "symbol": "btc"},
+        "candles": [{"close": "1.00", "timestamp": candle_ts, "tickCount": 60}]}]}
+    app = make_app(cfg, FakeClient({"/v1/asset-prices/history": answer}), now_ms=now)
+    assert await app.clock_check() is ok
+    app.clock_ok = ok
+    if ok:
+        app.start_books()
+        await asyncio.sleep(0)
+    assert app.books.runs == (1 if ok else 0)                  # keyed socket only after a passing check
+    assert app.book_state() == state
+    if app.books_task:
+        app.books_task.cancel()
+        await asyncio.gather(app.books_task, return_exceptions=True)
+
+
+async def test_clock_check_error_fails_closed(cfg) -> None:
+    app = make_app(cfg, FakeClient(raises=RateLimitError("x", response=_resp(429))), now_ms=W)
+    assert await app.clock_check() is False and app.books.runs == 0
+
+
+# ------------------------------------------------------------- tick and alerts
+
+
+def _top(slug, bid, ask, recv):
+    return BookTop(slug, "MARKET_STATE_OPEN", bid, "10", ask, "10", recv, recv)
+
+
+def ready_app(cfg):
+    app = make_app(cfg, FakeClient(), now_ms=W)
+    app.track([window_from_market(parse_market(market("BTC", W, "58211.20")), cfg)[0],
+               window_from_market(parse_market(market("BTC", W + 300_000, None)), cfg)[0]])
+    app.books_task = object()                                  # pretend the feed was started
+    app.clock_ok = True
+    app.books.connected = True
+    return app
+
+
+def test_tick_fires_level_and_clock_alerts_and_logs_them(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for t, ask in [(W + 80_000, "0.89"), (W + 85_000, "0.90"), (W + 91_000, "0.92")]:
+        app.books.fresh[slug] = _top(slug, "0.88", ask, t)
+        app.books.books[slug] = app.books.fresh[slug]
+        app.tick(t)
+    assert app.notifier.levels == ["BTC Up 91"]                # 0.89 was the silent baseline
+    assert app.notifier.clocks == ["Entry open"]               # 90 s crossed between 85 s and 91 s
+    assert [a["text"] for a in app.snapshot_data["alerts"]] == ["Entry open", "BTC Up 91 (ask 0.92)"]
+    c = app.snapshot_data["coins"][0]
+    assert c["status"] == "ok" and c["up"]["ask"] == "0.92" and c["down"]["ask"] == "0.12"
+
+
+def test_reconnect_rebaselines_through_the_app(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.80", "0.85", W + 10_000)
+    app.tick(W + 10_000)
+    app.books.connects += 1                                    # the markets WebSocket reconnected
+    app.books.fresh[slug] = _top(slug, "0.90", "0.93", W + 12_000)
+    app.tick(W + 12_000)
+    app.books.fresh[slug] = _top(slug, "0.84", "0.85", W + 13_000)
+    app.tick(W + 13_000)
+    app.books.fresh[slug] = _top(slug, "0.90", "0.92", W + 14_000)
+    app.tick(W + 14_000)
+    assert app.notifier.levels == []
+
+
+def test_stale_book_shows_stale_and_no_prices(cfg) -> None:
+    app = ready_app(cfg)
+    app.tick(W + 10_000)
+    c = app.snapshot_data["coins"][0]
+    assert c["status"] == "stale" and c["up"]["ask"] is None
+
+
+def test_next_window_subscribed_only_within_the_lead(cfg) -> None:
+    app = ready_app(cfg)
+    lead = int(cfg.book_ws.subscribe_lead_s * 1000)
+    app.tick(W + 300_000 - lead - 1)
+    assert app.books.desired == {f"btc-{W}"}
+    app.tick(W + 300_000 - lead)
+    assert app.books.desired == {f"btc-{W}", f"btc-{W + 300_000}"}
+
+
+async def test_rejected_key_keeps_the_app_running(cfg) -> None:
+    app = ready_app(cfg)
+    app.books_task = None
+    app.books.reject_key = True
+    app.start_books()
+    await app.books_task                                       # returns cleanly (no exception)
+    assert app.book_state() == BOOK_KEY_REJECTED
+    app.tick(W + 20_000)                                       # the app still ticks and builds snapshots
+    assert app.snapshot_data["feeds"]["book"] == BOOK_KEY_REJECTED
+    assert app.snapshot_data["coins"][0]["status"] == "key_rejected"
+
+
+def test_closed_windows_are_forgotten(cfg) -> None:
+    app = ready_app(cfg)
+    app.tick(W + 300_001)
+    assert set(app.windows["BTC"]) == {W + 300_000}
+
+
+def test_spot_proxy_and_lead_in_the_snapshot(cfg) -> None:
+    app = ready_app(cfg)
+    now = W + 30_000
+    app.spots.rows = [SpotSample("coinbase", "BTC", "58250", "58251", "58250.5", now, now - 100),
+                      SpotSample("kraken", "BTC", "58249", "58251", "58250", now, now - 50),
+                      SpotSample("bitstamp", "BTC", None, None, None, None, None)]
+    app.tick(now)
+    c = app.snapshot_data["coins"][0]
+    assert (c["spot"], c["lead"], c["spot_venues"], c["spot_age_ms"]) == ("58250.25", "39.05", 2, 50)
+
+
+async def test_unexpected_loop_error_is_logged_and_the_loop_restarts(cfg, caplog) -> None:
+    app = make_app(cfg, FakeClient(), now_ms=W)
+    calls = {"n": 0}
+
+    async def flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("bug")
+        return 0.0
+
+    sleeps: list[float] = []
+
+    async def fast_sleep(s):
+        sleeps.append(s)
+        await asyncio.sleep(0)
+
+    app._sleep = fast_sleep
+    with caplog.at_level(logging.ERROR, logger="view.app"):
+        task = asyncio.create_task(app._forever("x", flaky, 1.0))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert calls["n"] > 2 and "x loop failed" in caplog.text and sleeps[0] == 5
+
+
+def test_snapshot_has_exact_decimal_strings_only(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.1", "0.3", W + 1)
+    app.tick(W + 1)
+    c = app.snapshot_data["coins"][0]
+    assert c["down"] == {"bid": "0.7", "ask": "0.9"}           # 1 - 0.3, 1 - 0.1 exactly
+    assert Decimal(c["down"]["bid"]) + Decimal(c["up"]["ask"]) == 1
+
+
+def test_clock_check_retries_transient_failures_then_starts_books_once(cfg) -> None:
+    """429, timeout, empty candles and a skewed clock all fail CLOSED (no keyed socket),
+    and the check is retried through the limiter every CLOCK_RECHECK_S; the books start
+    exactly once, right after the first passing check."""
+    from view.app import CLOCK_RECHECK_S
+
+    attempts: list[float] = []
+    runs_at_attempt: list[int] = []
+
+    async def main(loop):
+        start_ms = W + 100_000
+        clock = lambda: int(start_ms + loop.time() * 1000)            # noqa: E731
+
+        def candles(offset_s: float) -> dict:
+            ts = (clock() - int(offset_s * 1000)) // 1000 - 2
+            return {"series": [{"asset": {"assetClass": "ASSET_CLASS_CRYPTO", "symbol": "btc"},
+                                "candles": [{"close": "1.00", "timestamp": ts, "tickCount": 60}]}]}
+
+        script = [RateLimitError("slow down", response=_resp(429)),   # 429 / Cloudflare 1015
+                  asyncio.TimeoutError(),                              # no answer
+                  {"series": []},                                      # empty candles
+                  "skewed",                                            # 20 s off
+                  "good", "good"]
+
+        class Client(FakeClient):
+            async def get(self, path, *, query=None):
+                attempts.append(loop.time())
+                runs_at_attempt.append(app.books.runs)
+                step = script[len(attempts) - 1]
+                if isinstance(step, BaseException):
+                    raise step
+                return candles(20) if step == "skewed" else candles(0) if step == "good" else step
+
+        app = make_app(cfg, Client(), now_ms=start_ms, loop_time=loop.time)
+        task = asyncio.create_task(app.clock_loop())
+        await asyncio.sleep(1000)
+        done = task.done()
+        if app.books_task:
+            app.books_task.cancel()
+            await asyncio.gather(app.books_task, return_exceptions=True)
+        return app, done
+
+    app, done = on_virtual_time(main)
+    assert len(attempts) == 5                                  # 4 failures, 1 success, then it stops
+    assert runs_at_attempt == [0, 0, 0, 0, 0]                  # books never ran while the check failed
+    assert app.books.runs == 1 and app.clock_ok and done       # started exactly once, after success
+    gaps = [b - a for a, b in zip(attempts, attempts[1:])]
+    assert all(g >= CLOCK_RECHECK_S - 1e-6 for g in gaps)       # paced: no tight loop
+    assert app.clock_info.offset_ms is not None and abs(app.clock_info.offset_ms) <= 10_000
+
+
+# --------------------------------------------- level detection on every book update
+
+
+def test_book_update_fires_without_waiting_for_a_tick(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))          # silent baseline
+    app.on_book(_top(slug, "0.80", "0.89", W + 10_250))          # crosses 0.88: fires NOW
+    assert app.notifier.levels == ["BTC Up 88"]
+    assert [a.text for a in app.alert_log] == ["BTC Up 88 (ask 0.89)"]
+    assert app.alert_log[-1].t_ms == W + 10_250                  # stamped with the book's arrival
+
+
+def test_tick_after_an_update_does_not_fire_again(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    top = _top(slug, "0.80", "0.89", W + 10_250)
+    app.on_book(top)
+    app.books.fresh[slug] = app.books.books[slug] = top
+    app.tick(W + 10_300)                                         # same book seen by the tick
+    app.tick(W + 10_550)
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_further_updates_above_the_level_do_not_fire_again_in_the_window(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for i, ask in enumerate(["0.85", "0.89", "0.90", "0.87", "0.89", "0.895"]):
+        app.on_book(_top(slug, "0.80", ask, W + 10_000 + i * 100))
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_update_and_tick_interleaved_fire_each_level_once(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.books.fresh[slug] = app.books.books[slug] = _top(slug, "0.80", "0.92", W + 10_100)
+    app.tick(W + 10_100)                                         # the tick sees 0.92 first: 88 and 91
+    app.on_book(_top(slug, "0.80", "0.92", W + 10_150))          # the same book via the update path
+    app.on_book(_top(slug, "0.80", "0.97", W + 10_200))          # only 96 is new
+    assert app.notifier.levels == ["BTC Up 88", "BTC Up 91", "BTC Up 96"]
+
+
+def test_book_for_the_next_window_is_ignored_until_it_opens(cfg) -> None:
+    app = ready_app(cfg)
+    nxt = f"btc-{W + 300_000}"
+    app.on_book(_top(nxt, "0.10", "0.50", W + 295_000))          # subscribed early, window not open yet
+    app.on_book(_top(nxt, "0.10", "0.95", W + 296_000))
+    assert app.notifier.levels == [] and all(s.window_open_ms == W for s in app.level_states.values())
+    app.on_book(_top(nxt, "0.10", "0.50", W + 300_500))          # now it is the current window
+    app.on_book(_top(nxt, "0.10", "0.90", W + 301_000))
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_unknown_slug_is_ignored(cfg) -> None:
+    app = ready_app(cfg)
+    app.on_book(_top("someone-else", "0.1", "0.99", W + 10_000))
+    assert app.level_states == {} and app.notifier.levels == []
+
+
+def test_reconnect_is_still_a_silent_baseline_on_the_update_path(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.books.connects += 1                                      # the markets WebSocket reconnected
+    app.on_book(_top(slug, "0.80", "0.93", W + 12_000))          # first book after it: baseline
+    app.on_book(_top(slug, "0.80", "0.85", W + 13_000))
+    app.on_book(_top(slug, "0.80", "0.92", W + 14_000))
+    assert app.notifier.levels == []
+
+
+def test_real_book_feed_drives_detection_end_to_end(cfg) -> None:
+    """A marketData message into the REAL BookFeed (wired by App) fires the alert at once."""
+    from view.credentials import ApiCredentials, Secret
+    from view.exchange import MarketDataConnector
+
+    conn = MarketDataConnector(ApiCredentials(Secret("fake-key"), Secret("ZmFrZQ==")))
+    app = App(cfg, reader=PolymarketReader(0.001, timeout_s=5, client=FakeClient()), notifier=FakeNotifier(),
+              connector=conn, spots=FakeSpots(), clock_ms=lambda: W + 10_000)
+    assert app.books.on_book == app.on_book
+    app.track([window_from_market(parse_market(market("BTC", W, "58211.20")), cfg)[0]])
+    slug = f"btc-{W}"
+    app.books.subscribed[slug] = "md-1"
+
+    def msg(ask: str) -> dict:
+        return {"marketData": {"marketSlug": slug, "bids": [{"px": {"value": "0.80", "currency": "USD"}, "qty": "5"}],
+                               "offers": [{"px": {"value": ask, "currency": "USD"}, "qty": "5"}],
+                               "state": "MARKET_STATE_OPEN", "transactTime": "2026-11-20T21:20:10Z"}}
+
+    app.books.on_message(msg("0.85"), W + 10_000)
+    app.books.on_message(msg("0.89"), W + 10_100)
+    assert app.notifier.levels == ["BTC Up 88"]                  # no tick ran at all

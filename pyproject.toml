@@ -1,0 +1,6 @@
+# Only test configuration lives here; the view is run with `python -m view`.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]          # so tests can `from tests.conftest import ...`

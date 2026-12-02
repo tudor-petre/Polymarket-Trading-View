@@ -1,0 +1,83 @@
+{
+ "marketData": {
+  "bids": [
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9900"
+    },
+    "qty": "221.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9800"
+    },
+    "qty": "51.0000"
+   },
+   {
+    "px": {
+     "currency": "USD",
+     "value": "0.9700"
+    },
+    "qty": "23.6800"
+   }
+  ],
+  "marketSlug": "cpcxrp-xrp-updown-5m-2026-11-20-2205z",
+  "offers": [],
+  "state": "MARKET_STATE_OPEN",
+  "stats": {
+   "currentPx": {
+    "currency": "USD",
+    "value": "0.9900"
+   },
+   "highPx": {
+    "currency": "USD",
+    "value": "0.9900"
+   },
+   "highSetTime": "2026-11-20T22:09:11.296153726Z",
+   "lastPriceSample": {
+    "longPx": {
+     "currency": "USD",
+     "value": "0.9900"
+    },
+    "shortPx": {
+     "currency": "USD",
+     "value": "0.01"
+    },
+    "ts": "2026-11-20T22:09:30.523637630Z"
+   },
+   "lastTradePx": {
+    "currency": "USD",
+    "value": "0.9900"
+   },
+   "lastTradeQty": "46.9800",
+   "lastTradeSetTime": "2026-11-20T22:09:24.982961624Z",
+   "lowPx": {
+    "currency": "USD",
+    "value": "0.2800"
+   },
+   "lowSetTime": "2026-11-20T22:07:30.061233333Z",
+   "notionalSetTime": "2026-11-20T22:09:24.982961624Z",
+   "notionalTraded": {
+    "currency": "USD",
+    "value": "436.1405"
+   },
+   "openInterest": "282.2900",
+   "openInterestSetTime": "2026-11-20T22:09:25.020438156Z",
+   "openPx": {
+    "currency": "USD",
+    "value": "0.5100"
+   },
+   "openSetTime": "2026-11-20T22:05:25.953699501Z",
+   "settlementPriceCalculationMethod": "SETTLEMENT_PRICE_CALCULATION_METHOD_EVENT_TIER_4",
+   "settlementPx": {
+    "currency": "USD",
+    "value": "0.0000"
+   },
+   "settlementSetTime": "2026-11-20T22:05:00.563862870Z",
+   "sharesTraded": "616.3100"
+  },
+  "transactTime": "2026-11-20T22:09:30.523637630Z"
+ }
+}

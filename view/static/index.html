@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>5-min view (read-only)</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header id="top" class="phase-wait">
+  <div class="countdown-block">
+    <div id="countdown" class="countdown" aria-live="off">--:--</div>
+    <div id="phase" class="phase-label">connecting…</div>
+  </div>
+  <div class="window-block">
+    <div id="window-times" class="window-times">window --:--:-- → --:--:--</div>
+    <ol class="phase-bar" aria-hidden="true">
+      <li class="seg seg-wait"></li><li class="seg seg-entry"></li><li class="seg seg-lastcall"></li><li class="seg seg-avg"></li>
+    </ol>
+    <div id="phase-marker-track" class="phase-marker-track"><div id="phase-marker" class="phase-marker"></div></div>
+    <div class="legend">wait · entry · last call · averaging minute</div>
+  </div>
+  <div class="status-block">
+    <div id="conn" class="chip chip-bad">page: connecting</div>
+    <div id="books-chip" class="chip">books: –</div>
+    <div id="spot-chip" class="chip">spot: –</div>
+    <div id="clock-note" class="clock-note hidden"></div>
+    <div class="readonly">read-only · no orders</div>
+  </div>
+</header>
+
+<div id="banners" class="banners"></div>
+
+<main id="coins" class="coins"></main>
+
+<section class="alerts">
+  <h2>Last alerts</h2>
+  <ol id="alerts" class="alert-list"><li class="muted">none yet</li></ol>
+</section>
+
+<template id="coin-template">
+  <article class="coin">
+    <div class="coin-head">
+      <span class="coin-name"></span>
+      <span class="coin-status"></span>
+    </div>
+    <table class="book">
+      <thead><tr><th></th><th>ask</th><th>bid</th></tr></thead>
+      <tbody>
+        <tr class="side side-up"><th>Up</th><td class="up-ask"></td><td class="up-bid"></td></tr>
+        <tr class="side side-down"><th>Down</th><td class="down-ask"></td><td class="down-bid"></td></tr>
+      </tbody>
+    </table>
+    <dl class="facts">
+      <dt>price to beat</dt><dd class="ptb"></dd>
+      <dt>spot <span class="proxy-tag">proxy, not the settlement index</span></dt><dd class="spot"></dd>
+      <dt>lead vs price to beat</dt><dd class="lead"></dd>
+    </dl>
+    <div class="ages"></div>
+  </article>
+</template>
+</body>
+</html>

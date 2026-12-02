@@ -1,0 +1,216 @@
+{
+ "series": [
+  {
+   "asset": {
+    "assetClass": "ASSET_CLASS_CRYPTO",
+    "symbol": "btc"
+   },
+   "bucket": "ASSET_PRICE_BUCKET_1S",
+   "candles": [
+    {
+     "close": "58964.03",
+     "high": "58964.03",
+     "low": "58964.03",
+     "open": "58964.03",
+     "tickCount": 60,
+     "timestamp": 1795212583
+    },
+    {
+     "close": "58964.54",
+     "high": "58964.54",
+     "low": "58964.54",
+     "open": "58964.54",
+     "tickCount": 60,
+     "timestamp": 1795212584
+    },
+    {
+     "close": "58965.12",
+     "high": "58965.12",
+     "low": "58965.12",
+     "open": "58965.12",
+     "tickCount": 60,
+     "timestamp": 1795212585
+    },
+    {
+     "close": "58965.67",
+     "high": "58965.67",
+     "low": "58965.67",
+     "open": "58965.67",
+     "tickCount": 60,
+     "timestamp": 1795212586
+    },
+    {
+     "close": "58966.18",
+     "high": "58966.18",
+     "low": "58966.18",
+     "open": "58966.18",
+     "tickCount": 60,
+     "timestamp": 1795212587
+    }
+   ],
+   "currency": "USD",
+   "from": 1795212583,
+   "rolls": [],
+   "to": 1795212587
+  },
+  {
+   "asset": {
+    "assetClass": "ASSET_CLASS_CRYPTO",
+    "symbol": "eth"
+   },
+   "bucket": "ASSET_PRICE_BUCKET_1S",
+   "candles": [
+    {
+     "close": "1619.21",
+     "high": "1619.21",
+     "low": "1619.21",
+     "open": "1619.21",
+     "tickCount": 60,
+     "timestamp": 1795212583
+    },
+    {
+     "close": "1619.25",
+     "high": "1619.25",
+     "low": "1619.25",
+     "open": "1619.25",
+     "tickCount": 60,
+     "timestamp": 1795212584
+    },
+    {
+     "close": "1619.30",
+     "high": "1619.30",
+     "low": "1619.30",
+     "open": "1619.30",
+     "tickCount": 60,
+     "timestamp": 1795212585
+    },
+    {
+     "close": "1619.35",
+     "high": "1619.35",
+     "low": "1619.35",
+     "open": "1619.35",
+     "tickCount": 60,
+     "timestamp": 1795212586
+    },
+    {
+     "close": "1619.39",
+     "high": "1619.39",
+     "low": "1619.39",
+     "open": "1619.39",
+     "tickCount": 60,
+     "timestamp": 1795212587
+    }
+   ],
+   "currency": "USD",
+   "from": 1795212583,
+   "rolls": [],
+   "to": 1795212587
+  },
+  {
+   "asset": {
+    "assetClass": "ASSET_CLASS_CRYPTO",
+    "symbol": "sol"
+   },
+   "bucket": "ASSET_PRICE_BUCKET_1S",
+   "candles": [
+    {
+     "close": "68.9775",
+     "high": "68.9775",
+     "low": "68.9775",
+     "open": "68.9775",
+     "tickCount": 60,
+     "timestamp": 1795212583
+    },
+    {
+     "close": "68.9773",
+     "high": "68.9773",
+     "low": "68.9773",
+     "open": "68.9773",
+     "tickCount": 60,
+     "timestamp": 1795212584
+    },
+    {
+     "close": "68.9773",
+     "high": "68.9773",
+     "low": "68.9773",
+     "open": "68.9773",
+     "tickCount": 60,
+     "timestamp": 1795212585
+    },
+    {
+     "close": "68.977",
+     "high": "68.977",
+     "low": "68.977",
+     "open": "68.977",
+     "tickCount": 60,
+     "timestamp": 1795212586
+    },
+    {
+     "close": "68.9768",
+     "high": "68.9768",
+     "low": "68.9768",
+     "open": "68.9768",
+     "tickCount": 60,
+     "timestamp": 1795212587
+    }
+   ],
+   "currency": "USD",
+   "from": 1795212583,
+   "rolls": [],
+   "to": 1795212587
+  },
+  {
+   "asset": {
+    "assetClass": "ASSET_CLASS_CRYPTO",
+    "symbol": "xrp"
+   },
+   "bucket": "ASSET_PRICE_BUCKET_1S",
+   "candles": [
+    {
+     "close": "0.90943",
+     "high": "0.90943",
+     "low": "0.90943",
+     "open": "0.90943",
+     "tickCount": 60,
+     "timestamp": 1795212583
+    },
+    {
+     "close": "0.90945",
+     "high": "0.90945",
+     "low": "0.90945",
+     "open": "0.90945",
+     "tickCount": 60,
+     "timestamp": 1795212584
+    },
+    {
+     "close": "0.90946",
+     "high": "0.90946",
+     "low": "0.90946",
+     "open": "0.90946",
+     "tickCount": 60,
+     "timestamp": 1795212585
+    },
+    {
+     "close": "0.90947",
+     "high": "0.90947",
+     "low": "0.90947",
+     "open": "0.90947",
+     "tickCount": 60,
+     "timestamp": 1795212586
+    },
+    {
+     "close": "0.90949",
+     "high": "0.90949",
+     "low": "0.90949",
+     "open": "0.90949",
+     "tickCount": 60,
+     "timestamp": 1795212587
+    }
+   ],
+   "currency": "USD",
+   "from": 1795212583,
+   "rolls": [],
+   "to": 1795212587
+  }
+ ]
+}

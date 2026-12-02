@@ -1,0 +1,93 @@
+/* Polymarket 5-min view: system fonts only, no external resources. */
+:root {
+  --bg: #111418; --panel: #1a1f26; --line: #2a313b; --text: #e6e9ee; --muted: #8a94a3;
+  --wait: #3b4452; --entry: #1f8f4e; --lastcall: #d18a00; --avg: #c0392b;
+  --up: #2ecc71; --down: #e74c3c; --bad: #c0392b; --warn: #d18a00; --ok: #1f8f4e;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- header */
+header {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 24px; align-items: center;
+  padding: 16px 24px; border-bottom: 4px solid var(--wait); background: var(--panel);
+}
+header.phase-wait { border-color: var(--wait); }
+header.phase-entry { border-color: var(--entry); }
+header.phase-lastcall { border-color: var(--lastcall); }
+header.phase-avg { border-color: var(--avg); }
+
+.countdown { font-size: 72px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.phase-label { margin-top: 6px; font-size: 18px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+header.phase-wait .phase-label { color: var(--muted); }
+header.phase-entry .phase-label, header.phase-entry .countdown { color: var(--entry); }
+header.phase-lastcall .phase-label, header.phase-lastcall .countdown { color: var(--lastcall); }
+header.phase-avg .phase-label, header.phase-avg .countdown { color: var(--avg); }
+
+.window-times { font-size: 16px; color: var(--muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.phase-bar { display: flex; list-style: none; margin: 0; padding: 0; height: 10px; border-radius: 5px; overflow: hidden; }
+.seg { flex: 1 1 0; }
+.seg-wait { background: var(--wait); }
+.seg-entry { background: var(--entry); }
+.seg-lastcall { background: var(--lastcall); }
+.seg-avg { background: var(--avg); }
+.phase-marker-track { position: relative; height: 12px; }
+.phase-marker { position: absolute; top: 0; width: 2px; height: 12px; background: var(--text); left: 0; }
+.legend { font-size: 12px; color: var(--muted); }
+
+.status-block { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; font-size: 13px; }
+.chip { padding: 2px 8px; border-radius: 10px; background: var(--line); }
+.chip-ok { background: var(--ok); }
+.chip-warn { background: var(--warn); color: #111; }
+.chip-bad { background: var(--bad); }
+.clock-note { color: var(--warn); }
+.readonly { color: var(--muted); font-size: 12px; }
+
+/* --------------------------------------------------------------- banners */
+.banners { padding: 0 24px; }
+.banner { margin-top: 12px; padding: 10px 14px; border-radius: 6px; font-weight: 600; }
+.banner-bad { background: var(--bad); }
+.banner-warn { background: var(--warn); color: #111; }
+.banner-info { background: var(--line); }
+
+/* ----------------------------------------------------------------- coins */
+.coins { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 16px 24px; }
+.coin { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.coin-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.coin-name { font-size: 22px; font-weight: 700; }
+.coin-status { font-size: 13px; font-weight: 600; text-transform: uppercase; }
+.coin.is-stale, .coin.is-off { opacity: .45; }
+.coin.is-stale .coin-status, .coin.is-off .coin-status { color: var(--warn); }
+
+.book { width: 100%; border-collapse: collapse; font-size: 20px; font-variant-numeric: tabular-nums; }
+.book th, .book td { padding: 4px 6px; text-align: right; }
+.book thead th { font-size: 12px; color: var(--muted); font-weight: 400; }
+.book tbody th { text-align: left; font-size: 16px; }
+.side-up th { color: var(--up); }
+.side-down th { color: var(--down); }
+.side.leader { background: #24303c; }
+.side.leader th::after { content: " ▲"; font-size: 12px; }
+
+.facts { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 12px 0 8px; font-size: 15px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.proxy-tag { display: block; font-size: 11px; color: var(--warn); }
+.lead.pos { color: var(--up); }
+.lead.neg { color: var(--down); }
+.ages { font-size: 12px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- alerts */
+.alerts { padding: 0 24px 24px; }
+.alerts h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.alert-list { list-style: none; margin: 0; padding: 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+.alert-list li { padding: 3px 0; border-bottom: 1px solid var(--line); }
+.alert-list .t { color: var(--muted); margin-right: 10px; }
+.alert-list .k-level { color: var(--up); }
+
+/* No snapshot for 3 s, or the local WebSocket is down: everything shown is frozen. */
+body.page-stale .coin { opacity: .35; }
+body.page-stale .countdown { opacity: .6; }

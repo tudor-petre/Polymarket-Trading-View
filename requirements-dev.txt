@@ -1,0 +1,4 @@
+# Test tools only (not needed to run the view).
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0   # runs the unmarked `async def` tests (asyncio_mode = "auto")

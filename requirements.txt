@@ -1,0 +1,9 @@
+# Runtime dependencies (Python 3.12.4). Top-level pins only; the full resolved
+# set, including transitive packages, is in requirements.lock.
+polymarket-us==2.4.1   # official Polymarket US SDK: keyless REST reads + markets-WS handshake signing
+httpx==0.28.1          # SDK HTTP transport (pinned explicitly; we only use its exception types)
+websockets==17.2       # spot-venue feeds, the markets WebSocket, and the local page server
+PyNaCl==1.6.2          # SDK dependency (Ed25519 signing); pinned for reproducibility
+PyYAML==6.0.3          # reads config.yaml (safe_load only)
+# No aiohttp: websockets' process_request hook serves the three page files.
+# No python-dotenv: the code never reads .env files.
