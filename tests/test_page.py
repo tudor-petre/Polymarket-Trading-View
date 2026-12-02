@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -127,9 +128,9 @@ def test_every_class_the_js_queries_exists_in_the_template() -> None:
 def test_every_css_class_set_by_js_is_styled() -> None:
     set_by_js = {"is-stale", "is-off", "leader", "page-stale", "pos", "neg", "hidden", "chip-ok", "chip-warn",
                  "chip-bad", "banner-bad", "banner-warn", "banner-info", "phase-wait", "phase-entry",
-                 "phase-lastcall", "phase-avg", "k-level"}
+                 "phase-lastcall", "phase-avg", "k-price"}
     for cls in set_by_js:
-        assert re.search(rf"\.{cls}\b", CSS) or cls == "k-level" and ".alert-list .k-level" in CSS, cls
+        assert re.search(rf"\.{cls}\b", CSS) or cls == "k-price" and ".alert-list .k-price" in CSS, cls
 
 
 def test_js_handles_every_status_and_book_state() -> None:
@@ -154,7 +155,8 @@ def test_every_snapshot_field_the_page_reads_exists(cfg) -> None:
     w, _ = window_from_market(parse_market(load_fixture("market_resolved_btc_5m.json")["market"]), cfg)
     s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w, book=book())], book_state="connected",
                        spot_connected={"coinbase": True}, clock=ClockInfo(6000, 100),
-                       alerts=[AlertLine(NOW, "level", "BTC Up 91 (ask 0.92)")])
+                       alerts=[AlertLine(NOW, "price", "BTC Up 91 (ask 0.92)", NOW - NOW % 300_000, coin="BTC",
+                                         side="Up", level=Decimal("0.91"), ask=Decimal("0.92"))])
     c, a = s["coins"][0], s["alerts"][0]
     for key in set(re.findall(r"\bs\.(\w+)", JS)):
         assert key in s, f"s.{key}"
@@ -169,7 +171,7 @@ def test_every_snapshot_field_the_page_reads_exists(cfg) -> None:
     for key in set(re.findall(r"\bp\.(\w+)", JS)):
         assert key in s["phases"], f"p.{key}"
     for side in ("up", "down"):
-        assert set(c[side]) == {"bid", "ask"}
+        assert set(c[side]) == {"bid", "ask", "bid_c", "ask_c"}
 
 
 # ------------------------------------------------------ served by the real server

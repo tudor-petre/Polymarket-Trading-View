@@ -84,6 +84,7 @@ class App:
         self.level_states: dict = {}
         self.clock_state = ClockState()
         self.alert_log: deque[AlertLine] = deque(maxlen=MAX_ALERTS)
+        self.latest_price: AlertLine | None = None       # latest ANNOUNCED price alert (never a baseline)
         self.clock_info = ClockInfo(None, None)
         self.clock_ok = False
         self.books_task: asyncio.Task | None = None
@@ -284,7 +285,21 @@ class App:
                                                   levels=self.cfg.alerts.levels)
         for ev in events:
             self.notifier.level_alert(ev)
-            self.alert_log.append(AlertLine(now, "level", f"{ev.message} (ask {format(ev.ask, 'f')})"))
+            # Only alerts the rules actually announce get here: silent baseline fires (startup,
+            # reconnect, new window) update level_states but return no event.
+            line = AlertLine(now, "price", f"{ev.message} (ask {format(ev.ask, 'f')})", ev.window_open_ms,
+                             coin=ev.coin, side=ev.side, level=ev.level, ask=ev.ask)
+            self.alert_log.append(line)
+            self.latest_price = line
+
+    def levels_hit(self, open_ms: int) -> dict[str, dict[str, frozenset]]:
+        """Levels done in the window opening at ``open_ms``, per coin and side, read straight
+        from the alert rules' state (silent baseline fires included; nothing recomputed)."""
+        out: dict[str, dict[str, frozenset]] = {}
+        for (coin, side), s in self.level_states.items():
+            if s.window_open_ms == open_ms:
+                out.setdefault(coin, {})[side] = s.fired
+        return out
 
     def on_book(self, top: Any) -> None:
         """Called by the book feed with every fresh book the moment it arrives, so a level
@@ -317,7 +332,7 @@ class App:
                                                     max_late_s=self.cfg.alerts.max_late_s)
         for ev in fire:
             self.notifier.clock_alert(ev)
-            self.alert_log.append(AlertLine(now, "clock", ev.say))
+            self.alert_log.append(AlertLine(now, "clock", ev.say, ev.window_open_ms, at_s=ev.at_s))
         for ev in late:
             log.info("clock alert %ss skipped: noticed %.1fs late", ev.at_s, ev.late_ms / 1000)
 
@@ -335,7 +350,9 @@ class App:
                 ptb_given_up=w is not None and self.ptb_given_up(w, now)))
         self.snapshot_data = build_snapshot(
             self.cfg, now_ms=now, coins=coins, book_state=self.book_state(),
-            spot_connected=dict(self.spots.connected), clock=self.clock_info, alerts=self.alert_log)
+            spot_connected=dict(self.spots.connected), clock=self.clock_info, alerts=self.alert_log,
+            levels_hit=self.levels_hit(open_now), latest_price=self.latest_price,
+            voice_on=bool(getattr(self.notifier, "voice_on", False)))
         for ws in self.windows.values():                  # forget windows that have closed
             for o in [o for o in ws if o < open_now]:
                 del ws[o]
