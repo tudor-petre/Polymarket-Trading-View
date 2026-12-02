@@ -113,7 +113,7 @@ def test_load_config_errors(tmp_path: Path) -> None:
         ("spot.venues", ["coinbase", "binance"], "distinct values"),
         ("spot.venues", ["kraken", "kraken"], "distinct values"),
         ("spot.venues", [], "non-empty"),
-        ("spot.watchdog_s", 10, "exceed"),
+        ("spot.watchdog_s", 3, "exceed"),
         ("spot.coinbase_resync_s", 30, "healthy_reset_s"),
         ("ws.backoff_base_s", 60, "backoff_cap_s"),
         ("price_to_beat.poll_s", 1, ">= 2 s"),

@@ -34,7 +34,7 @@ ws:                           # shared by every WebSocket client
 book_ws:                      # authenticated markets WebSocket (market data only)
   watchdog_s: 30              # no message for this long: reconnect
   stale_s: 10                 # connection silent this long: books shown as stale
-  quiet_s: 60                 # one market silent this long: its book shown as stale
+  quiet_s: 120                # one market silent this long: its book shown as stale
   subscribe_retry_s: 5        # a rejected subscription (window not open yet) is retried this often
   subscribe_lead_s: 10        # subscribe to the next window this long before it opens
   max_clock_offset_s: 10      # local clock vs exchange; above this the keyed WS is not opened
@@ -42,13 +42,13 @@ book_ws:                      # authenticated markets WebSocket (market data onl
   auth_fail_min_span_s: 120   # ... spanning at least this long
 
 spot:                         # public spot feeds (proxy for the settlement index)
-  venues: [coinbase, kraken, bitstamp]
+  venues: [coinbase, kraken, bitstamp]     # values below: the bot's, tuned on live data
   watchdog_s: 30
-  stale_s: 10                 # venue connection silent this long: its price is not used
-  quiet_s: 60                 # one asset silent this long on a venue: not used
-  coinbase_resync_s: 900      # reconnect Coinbase for a fresh snapshot this often
-  divergence_bp: 50           # a venue this far from both others ...
-  divergence_s: 30            # ... for this long is reconnected
+  stale_s: 3                  # venue connection silent this long: its price is not used
+  quiet_s: 30                 # one asset silent this long on a venue: not used
+  coinbase_resync_s: 1800     # reconnect Coinbase for a fresh snapshot this often
+  divergence_bp: 25           # a venue this far from both others ...
+  divergence_s: 10            # ... for this long is reconnected
 
 price_to_beat:                # published a few seconds after window open (market-rules.md 4.2)
   first_delay_s: 2

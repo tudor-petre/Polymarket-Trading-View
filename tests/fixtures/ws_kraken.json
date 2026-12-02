@@ -1,0 +1,172 @@
+[
+ {
+  "channel": "status",
+  "type": "update",
+  "data": [
+   {
+    "version": "2.0.10",
+    "system": "online",
+    "api_version": "v2",
+    "connection_id": 10255528319140426923,
+    "upcoming_maintenance": [
+     {
+      "affected_services": [
+       "futures_ws"
+      ],
+      "cancel_before_utc": "2026-11-19T10:55:00.000000Z",
+      "event_id": 70,
+      "expected_end_utc": "2027-03-01T23:59:00.000000Z",
+      "expected_start_utc": "2026-11-19T11:00:00.000000Z",
+      "order_submission": "blocked",
+      "phase": "final_warning_30s",
+      "recommended_action": "stop_new_orders",
+      "source_url": "https://stspg.io/38zlyxz4s1g6",
+      "time_to_start_s": 0,
+      "title": "Unified WebSocket API now available for Derivatives"
+     }
+    ],
+    "emergency": []
+   }
+  ]
+ },
+ {
+  "method": "subscribe",
+  "result": {
+   "channel": "ticker",
+   "event_trigger": "bbo",
+   "snapshot": true,
+   "symbol": "BTC/USD"
+  },
+  "success": true,
+  "time_in": "2026-11-20T22:52:11.554178Z",
+  "time_out": "2026-11-20T22:52:11.554207Z"
+ },
+ {
+  "method": "subscribe",
+  "result": {
+   "channel": "ticker",
+   "event_trigger": "bbo",
+   "snapshot": true,
+   "symbol": "XRP/USD"
+  },
+  "success": true,
+  "time_in": "2026-11-20T22:52:11.554178Z",
+  "time_out": "2026-11-20T22:52:11.554207Z"
+ },
+ {
+  "channel": "ticker",
+  "type": "snapshot",
+  "data": [
+   {
+    "symbol": "BTC/USD",
+    "bid": 58959.2,
+    "bid_qty": 2.21238055,
+    "ask": 58959.3,
+    "ask_qty": 0.25420987,
+    "last": 58959.2,
+    "volume": 8888.11257694,
+    "vwap": 59915.5,
+    "low": 57661.1,
+    "high": 62550.0,
+    "change": -3210.6,
+    "change_pct": -5.16,
+    "trades": 231345,
+    "timestamp": "2026-11-20T22:52:11.050810Z"
+   }
+  ]
+ },
+ {
+  "channel": "ticker",
+  "type": "snapshot",
+  "data": [
+   {
+    "symbol": "XRP/USD",
+    "bid": 0.91052,
+    "bid_qty": 960.768,
+    "ask": 0.91054,
+    "ask_qty": 102.90363315,
+    "last": 0.91048,
+    "volume": 69767239.25972465,
+    "vwap": 0.91878,
+    "low": 0.88259,
+    "high": 0.97224,
+    "change": -0.04876,
+    "change_pct": -5.08,
+    "trades": 51501,
+    "timestamp": "2026-11-20T22:52:11.164407Z"
+   }
+  ]
+ },
+ {
+  "channel": "heartbeat"
+ },
+ {
+  "channel": "ticker",
+  "type": "update",
+  "data": [
+   {
+    "symbol": "BTC/USD",
+    "bid": 58959.2,
+    "bid_qty": 2.22257102,
+    "ask": 58959.3,
+    "ask_qty": 0.25420987,
+    "last": 58959.2,
+    "volume": 8886.03473942,
+    "vwap": 59915.0,
+    "low": 57661.1,
+    "high": 62550.0,
+    "change": -3188.9,
+    "change_pct": -5.13,
+    "trades": 231309,
+    "timestamp": "2026-11-20T22:52:12.595243Z"
+   }
+  ]
+ },
+ {
+  "channel": "heartbeat"
+ },
+ {
+  "channel": "ticker",
+  "type": "update",
+  "data": [
+   {
+    "symbol": "BTC/USD",
+    "bid": 58959.2,
+    "bid_qty": 2.25723029,
+    "ask": 58959.3,
+    "ask_qty": 0.25420987,
+    "last": 58959.2,
+    "volume": 8886.03473942,
+    "vwap": 59915.0,
+    "low": 57661.1,
+    "high": 62550.0,
+    "change": -3188.9,
+    "change_pct": -5.13,
+    "trades": 231309,
+    "timestamp": "2026-11-20T22:52:12.912508Z"
+   }
+  ]
+ },
+ {
+  "channel": "ticker",
+  "type": "update",
+  "data": [
+   {
+    "symbol": "BTC/USD",
+    "bid": 58959.2,
+    "bid_qty": 2.20117029,
+    "ask": 58959.3,
+    "ask_qty": 0.25420987,
+    "last": 58959.2,
+    "volume": 8886.03473942,
+    "vwap": 59915.0,
+    "low": 57661.1,
+    "high": 62550.0,
+    "change": -3188.9,
+    "change_pct": -5.13,
+    "trades": 231309,
+    "timestamp": "2026-11-20T22:52:12.914028Z"
+   }
+  ]
+ }
+]

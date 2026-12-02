@@ -1,0 +1,142 @@
+{
+ "market": {
+  "active": true,
+  "archived": false,
+  "assetPriceTerms": {
+   "asset": {
+    "assetClass": "ASSET_CLASS_CRYPTO",
+    "symbol": "btc"
+   },
+   "assetName": "",
+   "chart": {
+    "axis": {
+     "contractRate": 0.03,
+     "expandRate": 0.22,
+     "headroom": 0.15,
+     "minSpan": null,
+     "snap": 0.001,
+     "tickCount": 5
+    },
+    "color": {
+     "dark": "#F7931A",
+     "light": "#F7931A"
+    },
+    "ranges": [
+     {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_LIVE",
+      "span": "30s"
+     },
+     {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+      "span": "300s"
+     },
+     {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_LOOKBACK",
+      "span": "900s"
+     }
+    ],
+    "resolved": {
+     "bucket": "ASSET_PRICE_BUCKET_1S",
+     "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+     "span": "300s"
+    }
+   },
+   "contractMonth": "",
+   "direction": "ASSET_PRICE_DIRECTION_UNSPECIFIED",
+   "horizon": "5m",
+   "indexSymbol": "BRTI",
+   "marketType": "ASSET_PRICE_MARKET_TYPE_UP_DOWN",
+   "nextWindowStart": "2026-11-20T21:25:00Z",
+   "pendingPriceToBeat": null,
+   "priceDecimals": 2,
+   "priceToBeat": {
+    "currency": "USD",
+    "value": "58211.20"
+   },
+   "priceUnit": "",
+   "rangeKind": "ASSET_PRICE_RANGE_KIND_UNSPECIFIED",
+   "rangeLower": null,
+   "rangeUpper": null,
+   "settlementPrice": {
+    "currency": "USD",
+    "value": "58557.28"
+   },
+   "strike": null,
+   "windowEnd": "2026-11-20T21:25:00Z",
+   "windowStart": "2026-11-20T21:20:00Z"
+  },
+  "category": "crypto",
+  "closed": true,
+  "comboEnabled": true,
+  "createdAt": "2026-11-20T09:38:00Z",
+  "description": "This market will settle to Up if the Bitcoin price at 4:25PM ET on Nov 20, 2026 is greater than or equal to the price at 4:20PM ET on Nov 20, 2026. Otherwise, this market will settle to Down. Outcome sourced from CF Benchmarks' Bitcoin Real-Time Index (BRTI), available at https://www.cfbenchmarks.com/data/indices/BRTI. The price at the beginning and at the end of the time range is determined the same way: in the last minute before each of those two times, 60 BRTI prices are collected. The official value for that time is the simple average of these prices, rounded to the nearest 2 decimal places. Please note that this market is about the price according to CF Benchmarks' BRTI, not according to other sources or spot markets.",
+  "endDate": "2026-11-20T21:25:12Z",
+  "ep3Status": "EXPIRED",
+  "ep3SyncedAt": "2026-11-20T21:25:14Z",
+  "eventSubcategory": "BTC",
+  "feeCoefficient": 0.095,
+  "gameStartTime": "2026-11-20T21:20:00Z",
+  "hidden": false,
+  "id": "2732142",
+  "manualActivation": false,
+  "marketSides": [
+   {
+    "createdAt": "2026-11-20T09:38:00Z",
+    "description": "Yes",
+    "id": "5463666",
+    "identifier": "cpc-btc-updown-5m-2026-11-20-2120z",
+    "long": true,
+    "marketId": 2732142,
+    "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+    "price": "1",
+    "tradable": true,
+    "updatedAt": "2026-11-20T09:38:00Z"
+   },
+   {
+    "createdAt": "2026-11-20T09:38:00Z",
+    "description": "No",
+    "id": "5463667",
+    "identifier": "cpc-btc-updown-5m-2026-11-20-2120z",
+    "long": false,
+    "marketId": 2732142,
+    "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+    "price": "0",
+    "tradable": true,
+    "updatedAt": "2026-11-20T09:38:00Z"
+   }
+  ],
+  "marketType": "",
+  "minimumTradeQty": 0.01,
+  "orderPriceMinTickSize": 0.01,
+  "outcomePrices": "[\"1\",\"0\"]",
+  "outcomes": "[\"Yes\",\"No\"]",
+  "politics": null,
+  "question": "BTC Up or Down 5m",
+  "singlesRfqConfig": {
+   "enabled": true,
+   "maxQuoteAgeSeconds": 30,
+   "midpointDeviation": 0.2,
+   "minOrderValueUsd": 500,
+   "quoteWindows": [
+    {
+     "windowMs": "400"
+    }
+   ],
+   "ruleName": "singles-rfq-half-markets",
+   "version": "singles-half-markets-v3"
+  },
+  "slug": "cpc-btc-updown-5m-2026-11-20-2120z",
+  "sportsMarketType": "",
+  "sportsMarketTypeV2": "SPORTS_MARKET_TYPE_UNSPECIFIED",
+  "startDate": "2026-11-20T09:30:25Z",
+  "status": "MARKET_STATUS_RESOLVED",
+  "subtitle": "Nov 20, 4:20PM - 4:25PM",
+  "tags": [],
+  "title": "BTC Up or Down 5m",
+  "titleShort": "BTC Up or Down 5m",
+  "updatedAt": "2026-11-20T21:41:03Z"
+ }
+}

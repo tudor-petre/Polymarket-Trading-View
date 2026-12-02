@@ -1,0 +1,580 @@
+{
+ "markets": [
+  {
+   "active": true,
+   "archived": false,
+   "assetPriceTerms": {
+    "asset": {
+     "assetClass": "ASSET_CLASS_CRYPTO",
+     "symbol": "btc"
+    },
+    "assetName": "",
+    "chart": {
+     "axis": {
+      "contractRate": 0.03,
+      "expandRate": 0.22,
+      "headroom": 0.15,
+      "minSpan": null,
+      "snap": 0.001,
+      "tickCount": 5
+     },
+     "color": {
+      "dark": "#F7931A",
+      "light": "#F7931A"
+     },
+     "ranges": [
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LIVE",
+       "span": "30s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+       "span": "300s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LOOKBACK",
+       "span": "900s"
+      }
+     ],
+     "resolved": {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+      "span": "300s"
+     }
+    },
+    "contractMonth": "",
+    "direction": "ASSET_PRICE_DIRECTION_UNSPECIFIED",
+    "horizon": "5m",
+    "indexSymbol": "BRTI",
+    "marketType": "ASSET_PRICE_MARKET_TYPE_UP_DOWN",
+    "nextWindowStart": "2026-11-20T22:10:00Z",
+    "pendingPriceToBeat": null,
+    "priceDecimals": 2,
+    "priceToBeat": {
+     "currency": "USD",
+     "value": "59008.06"
+    },
+    "priceUnit": "",
+    "rangeKind": "ASSET_PRICE_RANGE_KIND_UNSPECIFIED",
+    "rangeLower": null,
+    "rangeUpper": null,
+    "settlementPrice": null,
+    "strike": null,
+    "windowEnd": "2026-11-20T22:10:00Z",
+    "windowStart": "2026-11-20T22:05:00Z"
+   },
+   "bestAskQuote": {
+    "currency": "USD",
+    "value": "0.0100"
+   },
+   "category": "crypto",
+   "closed": false,
+   "comboEnabled": true,
+   "createdAt": "2026-11-20T10:18:00Z",
+   "description": "This market will settle to Up if the Bitcoin price at 5:10PM ET on Nov 20, 2026 is greater than or equal to the price at 5:05PM ET on Nov 20, 2026. Otherwise, this market will settle to Down. Outcome sourced from CF Benchmarks' Bitcoin Real-Time Index (BRTI), available at https://www.cfbenchmarks.com/data/indices/BRTI. The price at the beginning and at the end of the time range is determined the same way: in the last minute before each of those two times, 60 BRTI prices are collected. The official value for that time is the simple average of these prices, rounded to the nearest 2 decimal places. Please note that this market is about the price according to CF Benchmarks' BRTI, not according to other sources or spot markets.",
+   "endDate": "2026-11-20T22:40:00Z",
+   "ep3Status": "OPEN",
+   "ep3SyncedAt": "2026-11-20T22:05:00Z",
+   "eventSubcategory": "BTC",
+   "feeCoefficient": 0.095,
+   "gameStartTime": "2026-11-20T22:05:00Z",
+   "hidden": false,
+   "id": "2732739",
+   "manualActivation": false,
+   "marketSides": [
+    {
+     "createdAt": "2026-11-20T10:18:00Z",
+     "description": "Yes",
+     "id": "5464860",
+     "identifier": "cpc-btc-updown-5m-2026-11-20-2205z",
+     "long": true,
+     "marketId": 2732739,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "price": "0.0100",
+     "quote": {
+      "currency": "USD",
+      "value": "0.0100"
+     },
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:00Z"
+    },
+    {
+     "createdAt": "2026-11-20T10:18:00Z",
+     "description": "No",
+     "id": "5464861",
+     "identifier": "cpc-btc-updown-5m-2026-11-20-2205z",
+     "long": false,
+     "marketId": 2732739,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:00Z"
+    }
+   ],
+   "marketType": "",
+   "minimumTradeQty": 0.01,
+   "orderPriceMinTickSize": 0.01,
+   "outcomePrices": "[\"0.0100\"]",
+   "outcomes": "[\"Yes\",\"No\"]",
+   "politics": null,
+   "question": "BTC Up or Down 5m",
+   "singlesRfqConfig": {
+    "enabled": true,
+    "maxQuoteAgeSeconds": 30,
+    "midpointDeviation": 0.2,
+    "minOrderValueUsd": 500,
+    "quoteWindows": [
+     {
+      "windowMs": "400"
+     }
+    ],
+    "ruleName": "singles-rfq-half-markets",
+    "version": "singles-half-markets-v3"
+   },
+   "slug": "cpc-btc-updown-5m-2026-11-20-2205z",
+   "sportsMarketType": "",
+   "sportsMarketTypeV2": "SPORTS_MARKET_TYPE_UNSPECIFIED",
+   "startDate": "2026-11-20T10:15:16Z",
+   "status": "MARKET_STATUS_OPEN",
+   "subtitle": "Nov 20, 5:05PM - 5:10PM",
+   "tags": [],
+   "title": "BTC Up or Down 5m",
+   "titleShort": "BTC Up or Down 5m",
+   "updatedAt": "2026-11-20T22:05:00Z"
+  },
+  {
+   "active": true,
+   "archived": false,
+   "assetPriceTerms": {
+    "asset": {
+     "assetClass": "ASSET_CLASS_CRYPTO",
+     "symbol": "sol"
+    },
+    "assetName": "",
+    "chart": {
+     "axis": {
+      "contractRate": 0.03,
+      "expandRate": 0.22,
+      "headroom": 0.15,
+      "minSpan": null,
+      "snap": 0.001,
+      "tickCount": 5
+     },
+     "color": {
+      "dark": "#9945FF",
+      "light": "#9945FF"
+     },
+     "ranges": [
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LIVE",
+       "span": "30s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+       "span": "300s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LOOKBACK",
+       "span": "900s"
+      }
+     ],
+     "resolved": {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+      "span": "300s"
+     }
+    },
+    "contractMonth": "",
+    "direction": "ASSET_PRICE_DIRECTION_UNSPECIFIED",
+    "horizon": "5m",
+    "indexSymbol": "SOLUSD_RTI",
+    "marketType": "ASSET_PRICE_MARKET_TYPE_UP_DOWN",
+    "nextWindowStart": "2026-11-20T22:10:00Z",
+    "pendingPriceToBeat": null,
+    "priceDecimals": 4,
+    "priceToBeat": {
+     "currency": "USD",
+     "value": "68.9432"
+    },
+    "priceUnit": "",
+    "rangeKind": "ASSET_PRICE_RANGE_KIND_UNSPECIFIED",
+    "rangeLower": null,
+    "rangeUpper": null,
+    "settlementPrice": null,
+    "strike": null,
+    "windowEnd": "2026-11-20T22:10:00Z",
+    "windowStart": "2026-11-20T22:05:00Z"
+   },
+   "bestBidQuote": {
+    "currency": "USD",
+    "value": "0.9900"
+   },
+   "category": "crypto",
+   "closed": false,
+   "comboEnabled": true,
+   "createdAt": "2026-11-20T10:18:00Z",
+   "description": "This market will settle to Up if the Solana price at 5:10PM ET on Nov 20, 2026 is greater than or equal to the price at 5:05PM ET on Nov 20, 2026. Otherwise, this market will settle to Down. Outcome sourced from CF Benchmarks' Solana-Dollar Real-Time Index (SOLUSD_RTI), available at https://www.cfbenchmarks.com/data/indices/SOLUSD_RTI. The price at the beginning and at the end of the time range is determined the same way: in the last minute before each of those two times, 60 SOLUSD_RTI prices are collected. The official value for that time is the simple average of these prices, rounded to the nearest 4 decimal places. Please note that this market is about the price according to CF Benchmarks' SOLUSD_RTI, not according to other sources or spot markets.",
+   "endDate": "2026-11-20T22:40:00Z",
+   "ep3Status": "OPEN",
+   "ep3SyncedAt": "2026-11-20T22:05:00Z",
+   "eventSubcategory": "SOL",
+   "feeCoefficient": 0.095,
+   "gameStartTime": "2026-11-20T22:05:00Z",
+   "hidden": false,
+   "id": "2732740",
+   "manualActivation": false,
+   "marketSides": [
+    {
+     "createdAt": "2026-11-20T10:18:00Z",
+     "description": "Yes",
+     "id": "5464862",
+     "identifier": "cpcsol-sol-updown-5m-2026-11-20-2205z",
+     "long": true,
+     "marketId": 2732740,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:00Z"
+    },
+    {
+     "createdAt": "2026-11-20T10:18:00Z",
+     "description": "No",
+     "id": "5464863",
+     "identifier": "cpcsol-sol-updown-5m-2026-11-20-2205z",
+     "long": false,
+     "marketId": 2732740,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "price": "0.01",
+     "quote": {
+      "currency": "USD",
+      "value": "0.01"
+     },
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:00Z"
+    }
+   ],
+   "marketType": "",
+   "minimumTradeQty": 0.01,
+   "orderPriceMinTickSize": 0.01,
+   "outcomePrices": "[\"0.01\"]",
+   "outcomes": "[\"Yes\",\"No\"]",
+   "politics": null,
+   "question": "SOL Up or Down 5m",
+   "singlesRfqConfig": {
+    "enabled": true,
+    "maxQuoteAgeSeconds": 30,
+    "midpointDeviation": 0.2,
+    "minOrderValueUsd": 500,
+    "quoteWindows": [
+     {
+      "windowMs": "400"
+     }
+    ],
+    "ruleName": "singles-rfq-half-markets",
+    "version": "singles-half-markets-v3"
+   },
+   "slug": "cpcsol-sol-updown-5m-2026-11-20-2205z",
+   "sportsMarketType": "",
+   "sportsMarketTypeV2": "SPORTS_MARKET_TYPE_UNSPECIFIED",
+   "startDate": "2026-11-20T10:10:16Z",
+   "status": "MARKET_STATUS_OPEN",
+   "subtitle": "Nov 20, 5:05PM - 5:10PM",
+   "tags": [],
+   "title": "SOL Up or Down 5m",
+   "titleShort": "SOL Up or Down 5m",
+   "updatedAt": "2026-11-20T22:05:00Z"
+  },
+  {
+   "active": true,
+   "archived": false,
+   "assetPriceTerms": {
+    "asset": {
+     "assetClass": "ASSET_CLASS_CRYPTO",
+     "symbol": "xrp"
+    },
+    "assetName": "",
+    "chart": {
+     "axis": {
+      "contractRate": 0.03,
+      "expandRate": 0.22,
+      "headroom": 0.15,
+      "minSpan": null,
+      "snap": 0.001,
+      "tickCount": 5
+     },
+     "color": {
+      "dark": "#008CFF",
+      "light": "#008CFF"
+     },
+     "ranges": [
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LIVE",
+       "span": "30s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+       "span": "300s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LOOKBACK",
+       "span": "900s"
+      }
+     ],
+     "resolved": {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+      "span": "300s"
+     }
+    },
+    "contractMonth": "",
+    "direction": "ASSET_PRICE_DIRECTION_UNSPECIFIED",
+    "horizon": "5m",
+    "indexSymbol": "XRPUSD_RTI",
+    "marketType": "ASSET_PRICE_MARKET_TYPE_UP_DOWN",
+    "nextWindowStart": "2026-11-20T22:10:00Z",
+    "pendingPriceToBeat": null,
+    "priceDecimals": 5,
+    "priceToBeat": {
+     "currency": "USD",
+     "value": "0.90881"
+    },
+    "priceUnit": "",
+    "rangeKind": "ASSET_PRICE_RANGE_KIND_UNSPECIFIED",
+    "rangeLower": null,
+    "rangeUpper": null,
+    "settlementPrice": null,
+    "strike": null,
+    "windowEnd": "2026-11-20T22:10:00Z",
+    "windowStart": "2026-11-20T22:05:00Z"
+   },
+   "bestBidQuote": {
+    "currency": "USD",
+    "value": "0.9900"
+   },
+   "category": "crypto",
+   "closed": false,
+   "comboEnabled": true,
+   "createdAt": "2026-11-20T10:18:00Z",
+   "description": "This market will settle to Up if the XRP price at 5:10PM ET on Nov 20, 2026 is greater than or equal to the price at 5:05PM ET on Nov 20, 2026. Otherwise, this market will settle to Down. Outcome sourced from CF Benchmarks' XRP-Dollar Real-Time Index (XRPUSD_RTI), available at https://www.cfbenchmarks.com/data/indices/XRPUSD_RTI. The price at the beginning and at the end of the time range is determined the same way: in the last minute before each of those two times, 60 XRPUSD_RTI prices are collected. The official value for that time is the simple average of these prices, rounded to the nearest 5 decimal places. Please note that this market is about the price according to CF Benchmarks' XRPUSD_RTI, not according to other sources or spot markets.",
+   "endDate": "2026-11-20T22:40:00Z",
+   "ep3Status": "OPEN",
+   "ep3SyncedAt": "2026-11-20T22:05:00Z",
+   "eventSubcategory": "XRP",
+   "feeCoefficient": 0.095,
+   "gameStartTime": "2026-11-20T22:05:00Z",
+   "hidden": false,
+   "id": "2732754",
+   "manualActivation": false,
+   "marketSides": [
+    {
+     "createdAt": "2026-11-20T10:18:00Z",
+     "description": "Yes",
+     "id": "5464890",
+     "identifier": "cpcxrp-xrp-updown-5m-2026-11-20-2205z",
+     "long": true,
+     "marketId": 2732754,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:00Z"
+    },
+    {
+     "createdAt": "2026-11-20T10:18:00Z",
+     "description": "No",
+     "id": "5464891",
+     "identifier": "cpcxrp-xrp-updown-5m-2026-11-20-2205z",
+     "long": false,
+     "marketId": 2732754,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "price": "0.01",
+     "quote": {
+      "currency": "USD",
+      "value": "0.01"
+     },
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:00Z"
+    }
+   ],
+   "marketType": "",
+   "minimumTradeQty": 0.01,
+   "orderPriceMinTickSize": 0.01,
+   "outcomePrices": "[\"0.01\"]",
+   "outcomes": "[\"Yes\",\"No\"]",
+   "politics": null,
+   "question": "XRP Up or Down 5m",
+   "singlesRfqConfig": {
+    "enabled": true,
+    "maxQuoteAgeSeconds": 30,
+    "midpointDeviation": 0.2,
+    "minOrderValueUsd": 500,
+    "quoteWindows": [
+     {
+      "windowMs": "400"
+     }
+    ],
+    "ruleName": "singles-rfq-half-markets",
+    "version": "singles-half-markets-v3"
+   },
+   "slug": "cpcxrp-xrp-updown-5m-2026-11-20-2205z",
+   "sportsMarketType": "",
+   "sportsMarketTypeV2": "SPORTS_MARKET_TYPE_UNSPECIFIED",
+   "startDate": "2026-11-20T10:12:14Z",
+   "status": "MARKET_STATUS_OPEN",
+   "subtitle": "Nov 20, 5:05PM - 5:10PM",
+   "tags": [],
+   "title": "XRP Up or Down 5m",
+   "titleShort": "XRP Up or Down 5m",
+   "updatedAt": "2026-11-20T22:05:00Z"
+  },
+  {
+   "active": true,
+   "archived": false,
+   "assetPriceTerms": {
+    "asset": {
+     "assetClass": "ASSET_CLASS_CRYPTO",
+     "symbol": "eth"
+    },
+    "assetName": "",
+    "chart": {
+     "axis": {
+      "contractRate": 0.03,
+      "expandRate": 0.22,
+      "headroom": 0.15,
+      "minSpan": null,
+      "snap": 0.001,
+      "tickCount": 5
+     },
+     "color": {
+      "dark": "#627EEA",
+      "light": "#627EEA"
+     },
+     "ranges": [
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LIVE",
+       "span": "30s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+       "span": "300s"
+      },
+      {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_LOOKBACK",
+       "span": "900s"
+      }
+     ],
+     "resolved": {
+      "bucket": "ASSET_PRICE_BUCKET_1S",
+      "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+      "span": "300s"
+     }
+    },
+    "contractMonth": "",
+    "direction": "ASSET_PRICE_DIRECTION_UNSPECIFIED",
+    "horizon": "5m",
+    "indexSymbol": "ETHUSD_RTI",
+    "marketType": "ASSET_PRICE_MARKET_TYPE_UP_DOWN",
+    "nextWindowStart": "2026-11-20T22:10:00Z",
+    "pendingPriceToBeat": null,
+    "priceDecimals": 2,
+    "priceToBeat": {
+     "currency": "USD",
+     "value": "1617.27"
+    },
+    "priceUnit": "",
+    "rangeKind": "ASSET_PRICE_RANGE_KIND_UNSPECIFIED",
+    "rangeLower": null,
+    "rangeUpper": null,
+    "settlementPrice": null,
+    "strike": null,
+    "windowEnd": "2026-11-20T22:10:00Z",
+    "windowStart": "2026-11-20T22:05:00Z"
+   },
+   "bestBidQuote": {
+    "currency": "USD",
+    "value": "0.9900"
+   },
+   "category": "crypto",
+   "closed": false,
+   "comboEnabled": true,
+   "createdAt": "2026-11-20T10:18:01Z",
+   "description": "This market will settle to Up if the Ethereum price at 5:10PM ET on Nov 20, 2026 is greater than or equal to the price at 5:05PM ET on Nov 20, 2026. Otherwise, this market will settle to Down. Outcome sourced from CF Benchmarks' Ether-Dollar Real-Time Index (ETHUSD_RTI), available at https://www.cfbenchmarks.com/data/indices/ETHUSD_RTI. The price at the beginning and at the end of the time range is determined the same way: in the last minute before each of those two times, 60 ETHUSD_RTI prices are collected. The official value for that time is the simple average of these prices, rounded to the nearest 2 decimal places. Please note that this market is about the price according to CF Benchmarks' ETHUSD_RTI, not according to other sources or spot markets.",
+   "endDate": "2026-11-20T22:40:00Z",
+   "ep3Status": "OPEN",
+   "ep3SyncedAt": "2026-11-20T22:05:00Z",
+   "eventSubcategory": "ETH",
+   "feeCoefficient": 0.095,
+   "gameStartTime": "2026-11-20T22:05:00Z",
+   "hidden": false,
+   "id": "2732927",
+   "manualActivation": false,
+   "marketSides": [
+    {
+     "createdAt": "2026-11-20T10:18:01Z",
+     "description": "Yes",
+     "id": "5465236",
+     "identifier": "cpceth-eth-updown-5m-2026-11-20-2205z",
+     "long": true,
+     "marketId": 2732927,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:01Z"
+    },
+    {
+     "createdAt": "2026-11-20T10:18:01Z",
+     "description": "No",
+     "id": "5465237",
+     "identifier": "cpceth-eth-updown-5m-2026-11-20-2205z",
+     "long": false,
+     "marketId": 2732927,
+     "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+     "price": "0.01",
+     "quote": {
+      "currency": "USD",
+      "value": "0.01"
+     },
+     "tradable": true,
+     "updatedAt": "2026-11-20T10:18:01Z"
+    }
+   ],
+   "marketType": "",
+   "minimumTradeQty": 0.01,
+   "orderPriceMinTickSize": 0.01,
+   "outcomePrices": "[\"0.01\"]",
+   "outcomes": "[\"Yes\",\"No\"]",
+   "politics": null,
+   "question": "ETH Up or Down 5m",
+   "singlesRfqConfig": {
+    "enabled": true,
+    "maxQuoteAgeSeconds": 30,
+    "midpointDeviation": 0.2,
+    "minOrderValueUsd": 500,
+    "quoteWindows": [
+     {
+      "windowMs": "400"
+     }
+    ],
+    "ruleName": "singles-rfq-half-markets",
+    "version": "singles-half-markets-v3"
+   },
+   "slug": "cpceth-eth-updown-5m-2026-11-20-2205z",
+   "sportsMarketType": "",
+   "sportsMarketTypeV2": "SPORTS_MARKET_TYPE_UNSPECIFIED",
+   "startDate": "2026-11-20T10:05:14Z",
+   "status": "MARKET_STATUS_OPEN",
+   "subtitle": "Nov 20, 5:05PM - 5:10PM",
+   "tags": [],
+   "title": "ETH Up or Down 5m",
+   "titleShort": "ETH Up or Down 5m",
+   "updatedAt": "2026-11-20T22:05:00Z"
+  }
+ ]
+}
