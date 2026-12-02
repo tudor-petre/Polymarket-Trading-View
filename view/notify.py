@@ -1,19 +1,30 @@
-"""macOS alert output: sound (afplay), voice (say, ONE queue) and notifications (osascript).
+"""macOS alert output: voice + sound (one queue), notifications (osascript).
 
-Rules (CLAUDE.md "Alerts"):
-- Every command is started with ``asyncio.create_subprocess_exec`` and an argument LIST:
-  no shell is ever involved, so no text can be interpreted as a command.
-- Nothing blocks the event loop: sounds are fire-and-forget tasks; speech runs in one
-  background worker; notifications are fire-and-forget.
-- Speech goes through ONE queue so messages never talk over each other. When more than
-  ``voice_queue_max`` messages are waiting, the oldest PRICE message is dropped; clock
-  messages are never dropped.
-- Notification text is passed to AppleScript as ``argv`` items (``on run argv``), never
-  pasted into the script source, so quotes or backslashes in it cannot change the script.
-  Control characters are removed and leading dashes stripped (so text can never be read
-  as a command-line option).
-- Each output can be turned off in config.yaml (``alerts.outputs``); ``--no-voice``
-  turns speech off for one run. Every alert also gets a timestamped console line.
+Price-level alerts are built to be HEARD as fast as possible (CLAUDE.md "Alerts"):
+- What you hear first is the spoken phrase, e.g. "sol up 88" (coin pronunciation and
+  speaking rate come from ``alerts.voice`` in config.yaml), and THEN the level's sound.
+- Every phrase (coin x side x level) and every clock message is PRE-RENDERED at startup
+  with ``say -r <rate> -o <file>`` into one private temp folder (macOS ``$TMPDIR``, never
+  ~/Documents or ~/Downloads), so an alert only has to start ``afplay`` on a ready file.
+  Any phrase that is not (yet) rendered, or whose file has gone, is spoken live with
+  ``say -r <rate>`` instead. The folder is deleted on shutdown.
+- ONE queue and ONE worker, so speech never overlaps: a price item plays its phrase,
+  then its level sound; a clock item plays its message (the clock sound itself is played
+  at once, outside the queue).
+- Priority: a price item goes AHEAD of every waiting clock item (behind earlier price
+  items), but never cuts off whatever is already playing.
+- Drop rule: when more than ``voice_queue_max`` items are waiting, the oldest PRICE item
+  is dropped; clock items are never dropped.
+- The console line and the notification are immediate (outside the queue) and keep the
+  full text with the actual ask, e.g. "ALERT SOL Up 88 (ask 0.89)".
+
+Safety rules, unchanged:
+- Every command is started with ``asyncio.create_subprocess_exec`` and an argument LIST
+  (absolute program path); no shell is ever involved.
+- Notification text reaches AppleScript as ``argv`` items, never as script source;
+  control characters are removed and leading dashes stripped.
+- Each output can be turned off in config.yaml (``alerts.outputs``); ``--no-voice`` turns
+  speech off for one run (the level sound then plays at once).
 - A missing or failing command is logged once per command and never crashes the app.
 """
 
@@ -21,12 +32,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
+import tempfile
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from view.alerts import ClockEvent, LevelEvent
+from view.alerts import SIDES, ClockEvent, LevelEvent, clock_key, phrase_key, spoken_phrase
 from view.config import AlertsConfig
 
 log = logging.getLogger("view.alerts")
@@ -38,6 +52,9 @@ NOTIFY_SCRIPT = ("-e", "on run argv",
                  "-e", "end run")
 PRICE, CLOCK = "price", "clock"
 MAX_TEXT = 200
+RENDER_CONCURRENCY = 4
+TEMP_PREFIX = "pm5m-view-"
+FORBIDDEN_DIRS = (Path.home() / "Documents", Path.home() / "Downloads")
 
 Spawn = Callable[..., Awaitable[Any]]      # same shape as asyncio.create_subprocess_exec
 
@@ -55,41 +72,59 @@ def sound_path(name: str) -> str:
     return f"{SOUNDS_DIR}/{name}.aiff"
 
 
+def is_forbidden_location(path: Path) -> bool:
+    """True if ``path`` is inside ~/Documents or ~/Downloads (never written to)."""
+    resolved = path.resolve()
+    return any(resolved == d.resolve() or d.resolve() in resolved.parents for d in FORBIDDEN_DIRS)
+
+
 @dataclass(frozen=True)
 class Spoken:
-    kind: str           # PRICE or CLOCK
-    text: str
+    kind: str                # PRICE or CLOCK
+    text: str                # what is said (live fallback)
+    key: str | None = None   # pre-rendered file stem, if any
+    sound: str | None = None  # level sound played right after the phrase (price items)
 
 
 class Notifier:
     def __init__(self, cfg: AlertsConfig, *, voice: bool | None = None, spawn: Spawn | None = None) -> None:
         o = cfg.outputs
         self.cfg = cfg
+        self.rate = str(cfg.voice.rate)
         self.sound_on = o.sound
         self.voice_on = o.voice if voice is None else (o.voice and voice)
         self.notify_on = o.notification
         self._spawn: Spawn = spawn or asyncio.create_subprocess_exec
         self.queue: deque[Spoken] = deque()
-        self.dropped: list[Spoken] = []                 # price messages dropped from the queue
+        self.dropped: list[Spoken] = []                 # price items dropped from the queue
+        self.rendered: dict[str, Path] = {}             # key -> pre-rendered phrase file
+        self.render_dir: Path | None = None
         self._wake = asyncio.Event()
         self._worker: asyncio.Task | None = None
+        self._prepare_task: asyncio.Task | None = None
         self._speaking = False
         self._tasks: set[asyncio.Task] = set()          # fire-and-forget commands still running
         self._failed: set[str] = set()                  # commands already reported as failing
 
     # ------------------------------------------------------------------- alerts
 
+    def phrase(self, ev: LevelEvent) -> str:
+        return spoken_phrase(ev.coin, ev.side, ev.level, {ev.coin: ev.coin, **self.cfg.voice.pronounce})
+
     def level_alert(self, ev: LevelEvent) -> None:
-        """e.g. "ETH Up 91": console line, level sound, spoken text, notification with the ask."""
+        """Console line and notification at once (full text, actual ask); then, through the
+        queue with priority: the spoken phrase, then the level sound."""
         log.info("ALERT %s (ask %s)", ev.message, format(ev.ask, "f"))
-        self.play(ev.sound)
-        self.say(ev.message, PRICE)
         self.notify(ev.message, f"ask {format(ev.ask, 'f')}")
+        if self.voice_on:
+            self.enqueue(Spoken(PRICE, self.phrase(ev), phrase_key(ev.coin, ev.side, ev.level), ev.sound))
+        else:
+            self.play(ev.sound)                           # no voice: the sound is the alert, at once
 
     def clock_alert(self, ev: ClockEvent) -> None:
         log.info("CLOCK %ss: %s", ev.at_s, ev.say)
         self.play(self.cfg.clock_sound)
-        self.say(ev.say, CLOCK)
+        self.say(ev.say, CLOCK, key=clock_key(ev.at_s))
         self.notify("5-minute window", ev.say)
 
     # ------------------------------------------------------------------ outputs
@@ -102,14 +137,22 @@ class Notifier:
         if self.notify_on:
             self._fire_and_forget(OSASCRIPT, *NOTIFY_SCRIPT, clean(body), clean(title))
 
-    def say(self, text: str, kind: str = PRICE) -> None:
-        """Queue one spoken message; see the drop rule in the module docstring."""
-        if not self.voice_on:
+    def say(self, text: str, kind: str = PRICE, *, key: str | None = None) -> None:
+        """Queue one spoken message (no sound after it)."""
+        if self.voice_on:
+            self.enqueue(Spoken(kind, text, key))
+
+    def enqueue(self, item: Spoken) -> None:
+        """Price items go ahead of waiting clock items (FIFO among price items); then the
+        drop rule. The item being played is not in the queue, so it is never affected."""
+        item = Spoken(item.kind, clean(item.text), item.key, item.sound)
+        if not item.text:
             return
-        text = clean(text)
-        if not text:
-            return
-        self.queue.append(Spoken(kind, text))
+        if item.kind == PRICE:
+            waiting_prices = sum(1 for m in self.queue if m.kind == PRICE)
+            self.queue.insert(waiting_prices, item)       # the queue is always [prices..., clocks...]
+        else:
+            self.queue.append(item)
         while len(self.queue) > self.cfg.voice_queue_max:
             oldest_price = next((m for m in self.queue if m.kind == PRICE), None)
             if oldest_price is None:
@@ -120,21 +163,87 @@ class Notifier:
         self._ensure_worker()
         self._wake.set()
 
+    # -------------------------------------------------------------- pre-render
+
+    def phrases(self, assets: Iterable[str]) -> dict[str, str]:
+        """Every key -> text to pre-render: coin x side x level, plus each clock message."""
+        out = {}
+        for coin in assets:
+            for side in SIDES:
+                for lv in self.cfg.levels:
+                    ev = LevelEvent(coin, side, lv.price, lv.price, lv.sound, 0)
+                    out[phrase_key(coin, side, lv.price)] = clean(self.phrase(ev))
+        for c in self.cfg.clock:
+            out[clock_key(c.at_s)] = clean(c.say)
+        return out
+
+    def start_prepare(self, assets: Iterable[str]) -> None:
+        """Pre-render in the background (never delays startup); alerts before it finishes
+        simply use live speech."""
+        if self._prepare_task is None:
+            self._prepare_task = asyncio.create_task(self.prepare(list(assets)), name="prerender")
+
+    async def prepare(self, assets: Iterable[str]) -> int:
+        """Render every phrase to an AIFF file. Returns how many are ready to play."""
+        if not self.voice_on:
+            return 0
+        wanted = self.phrases(assets)
+        folder = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
+        if is_forbidden_location(folder):
+            shutil.rmtree(folder, ignore_errors=True)
+            log.error("voice: temp folder %s is inside ~/Documents or ~/Downloads; not pre-rendering "
+                      "(live speech is used instead)", folder)
+            return 0
+        self.render_dir = folder
+        gate = asyncio.Semaphore(RENDER_CONCURRENCY)
+
+        async def render(key: str, text: str) -> None:
+            path = folder / f"{key}.aiff"
+            async with gate:
+                code = await self._run(SAY, "-r", self.rate, "-o", str(path), text, report=False)
+            if code == 0 and path.is_file() and path.stat().st_size > 0:
+                self.rendered[key] = path
+
+        await asyncio.gather(*(render(k, t) for k, t in wanted.items()))
+        n = len(self.rendered)
+        if n == len(wanted):
+            log.info("voice: %d/%d phrases pre-rendered at %s words/min", n, len(wanted), self.rate)
+        else:
+            log.warning("voice: only %d/%d phrases pre-rendered; the rest are spoken live", n, len(wanted))
+        return n
+
+    def ready_file(self, key: str | None) -> Path | None:
+        """The pre-rendered file for ``key`` if it is still there and not empty."""
+        path = self.rendered.get(key) if key else None
+        try:
+            return path if path is not None and path.is_file() and path.stat().st_size > 0 else None
+        except OSError:
+            return None
+
     # ---------------------------------------------------------------- machinery
 
     def _ensure_worker(self) -> None:
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._speak_loop(), name="voice")
 
+    async def _speak(self, item: Spoken) -> None:
+        path = self.ready_file(item.key)
+        if path is not None:
+            await self._run(AFPLAY, str(path))            # pre-rendered: starts at once
+        else:
+            await self._run(SAY, "-r", self.rate, item.text)   # fallback: live speech
+
     async def _speak_loop(self) -> None:
         while True:
             while not self.queue:
                 self._wake.clear()
                 await self._wake.wait()
-            msg = self.queue.popleft()
+            item = self.queue.popleft()
             self._speaking = True
             try:
-                await self._run(SAY, msg.text)            # one at a time: wait until it has finished
+                await self._speak(item)                    # one at a time: wait until it has finished
+                if item.sound and self.sound_on:
+                    await self._run(AFPLAY, sound_path(item.sound))   # then the level sound
             finally:
                 self._speaking = False
 
@@ -143,17 +252,19 @@ class Notifier:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _run(self, *argv: str) -> None:
+    async def _run(self, *argv: str, report: bool = True) -> int | None:
         """Start one command (argument list, no shell) and wait for it; never raises.
-        If cancelled (shutdown), the command itself is stopped too."""
+        Returns its exit code, or None if it could not start. If cancelled (shutdown),
+        the command itself is stopped too."""
         try:
             proc = await self._spawn(*argv, stdin=asyncio.subprocess.DEVNULL,
                                      stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         except asyncio.CancelledError:
             raise
         except Exception as exc:                          # missing binary, permissions, ...
-            self._report_failure(argv[0], f"{type(exc).__name__}: {exc}")
-            return
+            if report:
+                self._report_failure(argv[0], f"{type(exc).__name__}: {exc}")
+            return None
         try:
             code = await proc.wait()
         except asyncio.CancelledError:
@@ -162,8 +273,9 @@ class Notifier:
             except ProcessLookupError:
                 pass                                      # it had already finished
             raise
-        if code != 0:
+        if code != 0 and report:
             self._report_failure(argv[0], f"exit code {code}")
+        return code
 
     def _report_failure(self, command: str, why: str) -> None:
         if command not in self._failed:                   # once per command, not per alert
@@ -177,8 +289,13 @@ class Notifier:
             await asyncio.sleep(0.05)
 
     async def close(self) -> None:
-        """Stop the voice worker and any running sound/notification (on shutdown)."""
-        pending = [t for t in (self._worker, *self._tasks) if t is not None]
+        """Stop pre-rendering, the voice worker and any running sound/notification, and
+        delete the pre-rendered files (on shutdown)."""
+        pending = [t for t in (self._prepare_task, self._worker, *self._tasks) if t is not None]
         for t in pending:
             t.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        if self.render_dir is not None:
+            shutil.rmtree(self.render_dir, ignore_errors=True)
+            self.render_dir = None
+        self.rendered.clear()

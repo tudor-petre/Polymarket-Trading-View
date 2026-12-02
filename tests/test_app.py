@@ -452,3 +452,98 @@ def test_clock_check_retries_transient_failures_then_starts_books_once(cfg) -> N
     gaps = [b - a for a, b in zip(attempts, attempts[1:])]
     assert all(g >= CLOCK_RECHECK_S - 1e-6 for g in gaps)       # paced: no tight loop
     assert app.clock_info.offset_ms is not None and abs(app.clock_info.offset_ms) <= 10_000
+
+
+# --------------------------------------------- level detection on every book update
+
+
+def test_book_update_fires_without_waiting_for_a_tick(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))          # silent baseline
+    app.on_book(_top(slug, "0.80", "0.89", W + 10_250))          # crosses 0.88: fires NOW
+    assert app.notifier.levels == ["BTC Up 88"]
+    assert [a.text for a in app.alert_log] == ["BTC Up 88 (ask 0.89)"]
+    assert app.alert_log[-1].t_ms == W + 10_250                  # stamped with the book's arrival
+
+
+def test_tick_after_an_update_does_not_fire_again(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    top = _top(slug, "0.80", "0.89", W + 10_250)
+    app.on_book(top)
+    app.books.fresh[slug] = app.books.books[slug] = top
+    app.tick(W + 10_300)                                         # same book seen by the tick
+    app.tick(W + 10_550)
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_further_updates_above_the_level_do_not_fire_again_in_the_window(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for i, ask in enumerate(["0.85", "0.89", "0.90", "0.87", "0.89", "0.895"]):
+        app.on_book(_top(slug, "0.80", ask, W + 10_000 + i * 100))
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_update_and_tick_interleaved_fire_each_level_once(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.books.fresh[slug] = app.books.books[slug] = _top(slug, "0.80", "0.92", W + 10_100)
+    app.tick(W + 10_100)                                         # the tick sees 0.92 first: 88 and 91
+    app.on_book(_top(slug, "0.80", "0.92", W + 10_150))          # the same book via the update path
+    app.on_book(_top(slug, "0.80", "0.97", W + 10_200))          # only 96 is new
+    assert app.notifier.levels == ["BTC Up 88", "BTC Up 91", "BTC Up 96"]
+
+
+def test_book_for_the_next_window_is_ignored_until_it_opens(cfg) -> None:
+    app = ready_app(cfg)
+    nxt = f"btc-{W + 300_000}"
+    app.on_book(_top(nxt, "0.10", "0.50", W + 295_000))          # subscribed early, window not open yet
+    app.on_book(_top(nxt, "0.10", "0.95", W + 296_000))
+    assert app.notifier.levels == [] and all(s.window_open_ms == W for s in app.level_states.values())
+    app.on_book(_top(nxt, "0.10", "0.50", W + 300_500))          # now it is the current window
+    app.on_book(_top(nxt, "0.10", "0.90", W + 301_000))
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_unknown_slug_is_ignored(cfg) -> None:
+    app = ready_app(cfg)
+    app.on_book(_top("someone-else", "0.1", "0.99", W + 10_000))
+    assert app.level_states == {} and app.notifier.levels == []
+
+
+def test_reconnect_is_still_a_silent_baseline_on_the_update_path(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.books.connects += 1                                      # the markets WebSocket reconnected
+    app.on_book(_top(slug, "0.80", "0.93", W + 12_000))          # first book after it: baseline
+    app.on_book(_top(slug, "0.80", "0.85", W + 13_000))
+    app.on_book(_top(slug, "0.80", "0.92", W + 14_000))
+    assert app.notifier.levels == []
+
+
+def test_real_book_feed_drives_detection_end_to_end(cfg) -> None:
+    """A marketData message into the REAL BookFeed (wired by App) fires the alert at once."""
+    from view.credentials import ApiCredentials, Secret
+    from view.exchange import MarketDataConnector
+
+    conn = MarketDataConnector(ApiCredentials(Secret("fake-key"), Secret("ZmFrZQ==")))
+    app = App(cfg, reader=PolymarketReader(0.001, timeout_s=5, client=FakeClient()), notifier=FakeNotifier(),
+              connector=conn, spots=FakeSpots(), clock_ms=lambda: W + 10_000)
+    assert app.books.on_book == app.on_book
+    app.track([window_from_market(parse_market(market("BTC", W, "58211.20")), cfg)[0]])
+    slug = f"btc-{W}"
+    app.books.subscribed[slug] = "md-1"
+
+    def msg(ask: str) -> dict:
+        return {"marketData": {"marketSlug": slug, "bids": [{"px": {"value": "0.80", "currency": "USD"}, "qty": "5"}],
+                               "offers": [{"px": {"value": ask, "currency": "USD"}, "qty": "5"}],
+                               "state": "MARKET_STATE_OPEN", "transactTime": "2026-11-20T21:20:10Z"}}
+
+    app.books.on_message(msg("0.85"), W + 10_000)
+    app.books.on_message(msg("0.89"), W + 10_100)
+    assert app.notifier.levels == ["BTC Up 88"]                  # no tick ran at all

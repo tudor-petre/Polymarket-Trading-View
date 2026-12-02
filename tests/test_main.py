@@ -18,30 +18,32 @@ NETWORK_MODULES = ("view.exchange", "view.feeds", "view.bookfeed", "view.markets
                    "polymarket_us", "websockets", "httpx")
 
 
-async def test_test_alerts_plays_everything_once_in_order(cfg) -> None:
+async def test_test_alerts_plays_the_live_sequence(cfg) -> None:
+    """1. pre-render all 28 phrases; 2. one price alert per level, rotating coin and side
+    (phrase from its file, THEN the level sound, plus a notification with the ask);
+    3. each clock alert (clock sound, then its message from its file)."""
     spawn = FakeSpawn()
     assert await run_test_alerts(cfg, voice=True, spawn=spawn, pause_s=0) == 0
-    assert spawn.argvs() == [
-        (AFPLAY, "/System/Library/Sounds/Tink.aiff"),            # each level sound
-        (AFPLAY, "/System/Library/Sounds/Glass.aiff"),
-        (AFPLAY, "/System/Library/Sounds/Hero.aiff"),
-        (AFPLAY, "/System/Library/Sounds/Ping.aiff"),            # the clock sound
-        (SAY, "New window"),                                     # each clock message
-        (SAY, "Entry open"),
-        (SAY, "Thirty seconds"),
-        (SAY, "Stop. Averaging minute."),
-        (AFPLAY, "/System/Library/Sounds/Glass.aiff"),           # the full sample price alert
-        (SAY, "ETH Up 91"),
-        (OSASCRIPT, "-e", "on run argv",
-         "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
-         "-e", "end run", "ask 0.92", "ETH Up 91"),
+    assert len(spawn.renders()) == 28 and {r[2] for r in spawn.renders()} == {"260"}
+    assert spawn.heard() == [
+        "btc_up_88", "Tink",                                     # "B T C up 88", then its sound
+        "eth_down_91", "Glass",                                  # "eth down 91"
+        "sol_up_96", "Hero",                                     # "sol up 96"
+        "Ping", "clock_0", "Ping", "clock_90", "Ping", "clock_210", "Ping", "clock_240",
     ]
+    assert spawn.spoken() == []                                  # everything came from pre-rendered files
+    notes = [a[-2:] for a in spawn.argvs(OSASCRIPT)]
+    assert notes[:3] == [("ask 0.89", "BTC Up 88"), ("ask 0.92", "ETH Down 91"), ("ask 0.97", "SOL Up 96")]
+    renders_dir = {Path(r[4]).parent for r in spawn.renders()}
+    assert len(renders_dir) == 1 and not next(iter(renders_dir)).exists()    # temp folder deleted at the end
 
 
 async def test_test_alerts_without_voice(cfg) -> None:
     spawn = FakeSpawn()
     await run_test_alerts(cfg, voice=False, spawn=spawn, pause_s=0)
-    assert spawn.argvs(SAY) == [] and len(spawn.argvs(AFPLAY)) == 5 and len(spawn.argvs(OSASCRIPT)) == 1
+    assert spawn.argvs(SAY) == []                                # no rendering, no speech
+    assert spawn.heard() == ["Tink", "Glass", "Hero", "Ping", "Ping", "Ping", "Ping"]
+    assert len(spawn.argvs(OSASCRIPT)) == 3 + 4
 
 
 def test_test_alerts_imports_nothing_network_related() -> None:

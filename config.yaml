@@ -71,6 +71,9 @@ alerts:
   clock_sound: Ping
   max_late_s: 3               # a clock crossing noticed later than this is skipped (e.g. after sleep)
   voice_queue_max: 3          # more waiting than this: drop the oldest PRICE message
+  voice:                      # price alerts are SPOKEN first ("sol up 88"), then the level sound
+    rate: 260                 # words per minute (say -r); every phrase is pre-rendered at this rate
+    pronounce: { BTC: "B T C", ETH: "eth", SOL: "sol", XRP: "X R P" }   # how each coin is said
   outputs: { sound: true, voice: true, notification: true }
 
 phases:                       # page colours: wait < entry < last call < averaging minute

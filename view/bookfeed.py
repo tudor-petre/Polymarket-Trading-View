@@ -12,6 +12,9 @@ Behaviour mirrors view/feeds.py:
 - the app declares which window slugs it wants (``set_markets``: current and next);
   subscriptions are reconciled every 0.5 s (one per slug; rejected ones, e.g. a window
   that is not open yet, are retried after ``subscribe_retry_s``);
+- every book is passed to ``on_book`` the moment it arrives (price-level alerts are
+  checked on each update, not only on the app's tick); a failing callback is reported
+  as an event and never breaks the feed;
 - books are cleared on every disconnect and on unsubscribe; ``connects`` counts
   successful connections, so a consumer can tell that a reconnect happened;
 - ``sample`` returns a fresh book or None, never an old one: fresh means the
@@ -55,10 +58,12 @@ class BookFeed:
         rng: random.Random | None = None,
         clock_ms: Callable[[], int] = now_ms,
         mono: Callable[[], float] = time.monotonic,
+        on_book: Callable[[BookTop], None] | None = None,
     ) -> None:
         self.cfg = cfg
         self.bws = cfg.book_ws
         self.connector = connector
+        self.on_book = on_book            # called with every fresh book as it arrives (alert detection)
         self.sink = sink
         self._rng = rng or random.Random()
         self.clock = clock_ms
@@ -253,6 +258,12 @@ class BookFeed:
             if book.slug in self.subscribed:
                 self.books[book.slug] = book
                 self._retry_at.pop(book.slug, None)
+                if self.on_book is not None:
+                    try:
+                        self.on_book(book)        # price-level detection on every update, not only on the tick
+                    except Exception as exc:      # a consumer bug must never break the feed
+                        self.sink("book_callback_error", SOURCE, None,
+                                  self.connector.redact(f"{type(exc).__name__}: {exc}")[:300])
             return
         shape = tuple(sorted(msg.keys()))
         if shape not in self._unknown_shapes and not ({"marketDataLite", "trade"} & set(msg)):

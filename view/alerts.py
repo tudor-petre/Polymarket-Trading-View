@@ -74,6 +74,23 @@ def level_label(level: Decimal) -> str:
     return format(cents, "f")
 
 
+def spoken_phrase(coin: str, side: str, level: Decimal, pronounce: Mapping[str, str]) -> str:
+    """What is SAID for a level alert, e.g. ("SOL", "Up", 0.88) -> "sol up 88". The coin is
+    said as configured (alerts.voice.pronounce); the side is lower case."""
+    return f"{pronounce[coin]} {side.lower()} {level_label(level)}"
+
+
+def phrase_key(coin: str, side: str, level: Decimal) -> str:
+    """File stem of the pre-rendered phrase, e.g. "sol_up_88" (88.5 -> "sol_up_88_5").
+    Built only from config values: asset names are letters/digits, sides are fixed."""
+    return f"{coin.lower()}_{side.lower()}_{level_label(level).replace('.', '_')}"
+
+
+def clock_key(at_s: int) -> str:
+    """File stem of a pre-rendered clock message, e.g. "clock_210"."""
+    return f"clock_{int(at_s)}"
+
+
 def valid_ask(ask: Decimal | None) -> Decimal | None:
     """An ask is usable only if it is a real price in (0, 1]; anything else is a gap."""
     if ask is None or not ask.is_finite() or not Decimal(0) < ask <= Decimal(1):

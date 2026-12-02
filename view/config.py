@@ -135,12 +135,19 @@ class OutputsConfig:
 
 
 @dataclass(frozen=True)
+class VoiceConfig:
+    rate: int                          # words per minute for `say -r`
+    pronounce: Mapping[str, str]       # asset name -> how it is spoken, e.g. "SOL" -> "sol"
+
+
+@dataclass(frozen=True)
 class AlertsConfig:
     levels: tuple[LevelAlert, ...]     # sorted by price
     clock: tuple[ClockAlert, ...]      # sorted by at_s
     clock_sound: str
     max_late_s: float
     voice_queue_max: int
+    voice: VoiceConfig
     outputs: OutputsConfig
 
 
@@ -271,7 +278,8 @@ def _parse_assets(raw: Any, spot_venues: tuple[str, ...]) -> Mapping[str, AssetC
     out: dict[str, AssetConfig] = {}
     for name, body in raw.items():
         where = f"assets.{name}"
-        _str(name, "assets key")
+        if not isinstance(name, str) or not name.isascii() or not name.isalnum():
+            raise ConfigError(f"assets: names must be letters and digits (they become file names), got {name!r}")
         a = _section(body, where, {"index", "decimals", "pm_symbol", "price_asset", "venues"})
         venues = a["venues"]
         if not isinstance(venues, dict):
@@ -413,8 +421,32 @@ def _parse_discovery(raw: Any) -> DiscoveryConfig:
     return DiscoveryConfig(look)
 
 
-def _parse_alerts(raw: Any, window_s: int) -> AlertsConfig:
-    a = _section(raw, "alerts", {"levels", "clock", "clock_sound", "max_late_s", "voice_queue_max", "outputs"})
+VOICE_RATE_MIN, VOICE_RATE_MAX = 90, 720       # `say -r` words per minute
+MAX_PRONOUNCE_LEN = 30
+
+
+def _parse_voice(raw: Any, asset_names: tuple[str, ...]) -> VoiceConfig:
+    v = _section(raw, "alerts.voice", {"rate", "pronounce"})
+    p = v["pronounce"]
+    if not isinstance(p, dict):
+        raise ConfigError("alerts.voice.pronounce: expected a mapping of asset -> spoken text")
+    if set(p) != set(asset_names):
+        raise ConfigError(f"alerts.voice.pronounce: need exactly one entry per asset {sorted(asset_names)}, "
+                          f"got {sorted(map(str, p))}")
+    pronounce = {}
+    for name in asset_names:
+        text = _str(p[name], f"alerts.voice.pronounce.{name}")
+        if len(text) > MAX_PRONOUNCE_LEN or not text.isprintable() or text.lstrip().startswith("-"):
+            raise ConfigError(f"alerts.voice.pronounce.{name}: printable text of at most {MAX_PRONOUNCE_LEN} "
+                              "characters, not starting with '-'")
+        pronounce[name] = " ".join(text.split())
+    return VoiceConfig(rate=_int(v["rate"], "alerts.voice.rate", minimum=VOICE_RATE_MIN, maximum=VOICE_RATE_MAX),
+                       pronounce=_frozen_map(pronounce))
+
+
+def _parse_alerts(raw: Any, window_s: int, asset_names: tuple[str, ...]) -> AlertsConfig:
+    a = _section(raw, "alerts", {"levels", "clock", "clock_sound", "max_late_s", "voice_queue_max", "voice",
+                                 "outputs"})
     if not isinstance(a["levels"], list) or not a["levels"]:
         raise ConfigError("alerts.levels: expected a non-empty list")
     levels = []
@@ -440,6 +472,7 @@ def _parse_alerts(raw: Any, window_s: int) -> AlertsConfig:
         clock_sound=_sound(a["clock_sound"], "alerts.clock_sound"),
         max_late_s=_pos_num(a["max_late_s"], "alerts.max_late_s"),
         voice_queue_max=_int(a["voice_queue_max"], "alerts.voice_queue_max", maximum=50),
+        voice=_parse_voice(a["voice"], asset_names),
         outputs=OutputsConfig(
             sound=_bool(o["sound"], "alerts.outputs.sound"),
             voice=_bool(o["voice"], "alerts.outputs.voice"),
@@ -480,8 +513,9 @@ def parse_config(raw: Any) -> Config:
     rest = _parse_rest(top["rest"])
     ws = _parse_ws(top["ws"])
     spot = _parse_spot(top["spot"], ws)
+    assets = _parse_assets(top["assets"], spot.venues)
     return Config(
-        assets=_parse_assets(top["assets"], spot.venues),
+        assets=assets,
         settlement=settlement,
         rest=rest,
         ws=ws,
@@ -489,7 +523,7 @@ def parse_config(raw: Any) -> Config:
         spot=spot,
         price_to_beat=_parse_price_to_beat(top["price_to_beat"], rest),
         discovery=_parse_discovery(top["discovery"]),
-        alerts=_parse_alerts(top["alerts"], settlement.window_seconds),
+        alerts=_parse_alerts(top["alerts"], settlement.window_seconds, tuple(assets)),
         phases=_parse_phases(top["phases"], settlement),
         server=_parse_server(top["server"]),
     )

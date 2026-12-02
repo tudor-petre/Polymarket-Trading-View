@@ -15,6 +15,8 @@ Loops (each restarted after an unexpected error, never crashing the app):
   ``CLOCK_RECHECK_S``.
 - tick (``TICK_HZ``): subscribes current + next windows, samples books and spot, runs
   the pure alert rules, sends alerts to the notifier, rebuilds the snapshot.
+- price levels are ALSO checked on every book update (``on_book``, called by the book
+  feed), so a crossing is heard without waiting for the tick. Both paths share one state.
 
 Every keyless REST request goes through the one reader (one limiter, 3 s spacing).
 """
@@ -72,7 +74,7 @@ class App:
         self._sleep = sleep
         if books is None:
             from view.bookfeed import BookFeed
-            books = BookFeed(cfg, connector, self.feed_event)
+            books = BookFeed(cfg, connector, self.feed_event, on_book=self.on_book)
         if spots is None:
             from view.feeds import SpotFeeds
             spots = SpotFeeds(cfg, self.feed_event)
@@ -268,6 +270,33 @@ class App:
             slugs += [ws[nxt].slug for ws in self.windows.values() if nxt in ws]
         return slugs
 
+    @staticmethod
+    def _observations(asset: str, w: Window, top: Any) -> list[SideObservation]:
+        """Both sides' asks for one coin; None asks (no fresh book) are gaps."""
+        sides = book_sides(top) if top is not None else None
+        return [SideObservation(asset, side, w.open_ms, None if ask is None else Decimal(ask))
+                for side, ask in ((UP, sides.up_ask if sides else None), (DOWN, sides.down_ask if sides else None))]
+
+    def _levels(self, obs: list[SideObservation], now: int) -> None:
+        """The ONE place level rules run and alerts fire (tick and book updates share the
+        state, so each (window, coin, side, level) still fires at most once)."""
+        self.level_states, events = update_levels(self.level_states, obs, connects=self.books.connects,
+                                                  levels=self.cfg.alerts.levels)
+        for ev in events:
+            self.notifier.level_alert(ev)
+            self.alert_log.append(AlertLine(now, "level", f"{ev.message} (ask {format(ev.ask, 'f')})"))
+
+    def on_book(self, top: Any) -> None:
+        """Called by the book feed with every fresh book the moment it arrives, so a level
+        crossing is heard without waiting for the next tick. Only the CURRENT window's book
+        counts (a book for the next window, subscribed early, is ignored until it opens)."""
+        open_ms = floor_window(top.recv_ms)
+        for asset, ws in self.windows.items():
+            w = ws.get(open_ms)
+            if w is not None and w.slug == top.slug:
+                self._levels(self._observations(asset, w, top), top.recv_ms)
+                return
+
     def tick(self, now: int | None = None) -> None:
         now = self.clock() if now is None else now
         cur = self.current(now)
@@ -275,18 +304,11 @@ class App:
         fresh = self.books.sample([w.slug for w in cur.values()], now) if self.books_task else {}
         rows = self.spots.sample(now)
 
-        # price levels
+        # price levels (also checked on every book update: see on_book)
         obs = []
         for asset, w in cur.items():
-            top = fresh.get(w.slug)
-            sides = book_sides(top) if top is not None else None
-            for side, ask in ((UP, sides.up_ask if sides else None), (DOWN, sides.down_ask if sides else None)):
-                obs.append(SideObservation(asset, side, w.open_ms, None if ask is None else Decimal(ask)))
-        self.level_states, events = update_levels(self.level_states, obs, connects=self.books.connects,
-                                                  levels=self.cfg.alerts.levels)
-        for ev in events:
-            self.notifier.level_alert(ev)
-            self.alert_log.append(AlertLine(now, "level", f"{ev.message} (ask {format(ev.ask, 'f')})"))
+            obs += self._observations(asset, w, fresh.get(w.slug))
+        self._levels(obs, now)
         open_now = floor_window(now)
         self.level_states = {k: s for k, s in self.level_states.items() if s.window_open_ms >= open_now}
 

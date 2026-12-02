@@ -48,10 +48,16 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None = None) -> int:
-    """Each level sound, the clock sound, each clock message, then one full sample price
-    alert ("ETH Up 91" with its notification). Imports nothing network-related."""
-    from view.alerts import LevelEvent
-    from view.notify import CLOCK, Notifier
+    """The real alert sequence, as you would hear it live:
+    1. pre-render every phrase (coin x side x level, and the clock messages);
+    2. one price alert per level, rotating coin and side so each pronunciation is heard
+       ("B T C up 88", "eth down 91", "sol up 96", ...): phrase, then level sound, plus
+       its notification;
+    3. the clock sound and each clock message.
+    Deletes the pre-rendered files at the end. Imports nothing network-related."""
+    from view.alerts import SIDES, ClockEvent, LevelEvent
+
+    from view.notify import Notifier
 
     pause = TEST_PAUSE_S if pause_s is None else pause_s
     a = cfg.alerts
@@ -59,21 +65,18 @@ async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None
     log.info("test alerts: outputs sound=%s voice=%s notification=%s (nothing connects to the network)",
              notifier.sound_on, notifier.voice_on, notifier.notify_on)
     try:
-        for lv in a.levels:
-            log.info("level %s sound: %s", lv.price, lv.sound)
-            notifier.play(lv.sound)
+        await notifier.prepare(cfg.assets)
+        coins = list(cfg.assets)
+        for i, lv in enumerate(a.levels):
+            coin, side = coins[i % len(coins)], SIDES[i % 2]
+            ask = min(lv.price + Decimal("0.01"), Decimal(1))
+            notifier.level_alert(LevelEvent(coin, side, lv.price, ask, lv.sound, 0))
+            await notifier.drain()
             await asyncio.sleep(pause)
-        log.info("clock sound: %s", a.clock_sound)
-        notifier.play(a.clock_sound)
-        await asyncio.sleep(pause)
         for c in a.clock:
-            log.info("clock message at %ss: %s", c.at_s, c.say)
-            notifier.say(c.say, CLOCK)
-        await notifier.drain()                       # so the sample below is never dropped
-        level = next((lv for lv in a.levels if lv.price == Decimal("0.91")), a.levels[0])
-        ask = min(level.price + Decimal("0.01"), Decimal(1))
-        notifier.level_alert(LevelEvent("ETH", "Up", level.price, ask, level.sound, 0))
-        await notifier.drain()
+            notifier.clock_alert(ClockEvent(0, c.at_s, c.say, 0))
+            await notifier.drain()
+            await asyncio.sleep(pause)
     finally:
         await notifier.close()
     log.info("test alerts done")
@@ -121,6 +124,7 @@ async def run_live(cfg, formatter, *, voice: bool) -> int:
     reader = PolymarketReader(r.min_interval_s, timeout_s=r.timeout_s, normal_max_wait_s=r.normal_max_wait_s,
                               rate_limit_pause_s=r.rate_limit_pause_s, list_repeat_guard_s=r.list_repeat_guard_s)
     notifier = Notifier(cfg.alerts, voice=voice)
+    notifier.start_prepare(cfg.assets)               # pre-render phrases in the background
     app = App(cfg, reader=reader, notifier=notifier, connector=connector)
     server = PageServer(cfg.server.port, lambda: app.snapshot_data, push_hz=cfg.server.push_hz)
     try:
@@ -128,6 +132,7 @@ async def run_live(cfg, formatter, *, voice: bool) -> int:
     except OSError as exc:
         log.error("cannot listen on 127.0.0.1:%d (%s). Is the view already running? Try --port.",
                   cfg.server.port, exc.strerror or exc)
+        await notifier.close()                       # stops pre-rendering, deletes its temp folder
         await reader.close()
         return 2
     loop = asyncio.get_running_loop()

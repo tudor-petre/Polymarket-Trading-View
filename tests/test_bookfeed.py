@@ -375,3 +375,33 @@ def test_cloudflare_5xx_and_timeouts_never_stop_the_feed(cfg) -> None:
                    auth_fail_min_span_s=0)
     assert not out["gave_up"] and not out["feed"].key_rejected and out["feed"].auth_failures == 0
     assert len(out["attempts"]) > 50                             # kept reconnecting (with backoff)
+
+
+# ----------------------------------------------- on_book: detection on every update
+
+
+def test_on_book_called_for_every_subscribed_book_as_it_arrives(cfg) -> None:
+    got = []
+    feed = BookFeed(cfg, MarketDataConnector(creds()), lambda *e: None, clock_ms=Clock(), on_book=got.append)
+    feed.subscribed["a"] = "md-1"
+    feed.on_message(md("a", ask="0.88"), T + 1)
+    feed.on_message(md("a", ask="0.89"), T + 2)
+    feed.on_message(md("zzz"), T + 3)                           # not subscribed: not stored, not passed on
+    feed.on_message({"heartbeat": {}}, T + 4)
+    assert [(b.slug, b.best_ask, b.recv_ms) for b in got] == [("a", "0.88", T + 1), ("a", "0.89", T + 2)]
+    assert got[-1] is feed.books["a"]
+
+
+def test_a_failing_on_book_never_breaks_the_feed(cfg) -> None:
+    events = []
+
+    def broken(book):
+        raise RuntimeError("consumer bug")
+
+    feed = BookFeed(cfg, MarketDataConnector(creds()), lambda *e: events.append(e), clock_ms=Clock(),
+                    on_book=broken)
+    feed.subscribed["a"] = "md-1"
+    feed.on_message(md("a"), T)
+    feed.on_message(md("a", ask="0.60"), T + 1)
+    assert feed.books["a"].best_ask == "0.60"                   # books still stored
+    assert kinds(events).count("book_callback_error") == 2

@@ -238,3 +238,45 @@ def test_dropping_a_venue_from_spot_is_allowed(raw: dict) -> None:
 def test_top_level_must_be_a_mapping() -> None:
     with pytest.raises(ConfigError, match="expected a mapping"):
         parse_config(yaml.safe_load("- a\n- b\n"))
+
+
+# -------------------------------------------------------------- alerts.voice
+
+
+def test_voice_defaults(cfg) -> None:
+    v = cfg.alerts.voice
+    assert v.rate == 260
+    assert dict(v.pronounce) == {"BTC": "B T C", "ETH": "eth", "SOL": "sol", "XRP": "X R P"}
+    with pytest.raises(TypeError):
+        v.pronounce["BTC"] = "bitcoin"                       # type: ignore[index]
+
+
+@pytest.mark.parametrize(("change", "match"), [
+    ({"rate": 50}, "outside"),
+    ({"rate": 1000}, "outside"),
+    ({"rate": "fast"}, "integer"),
+    ({"pronounce": {"BTC": "b", "ETH": "e", "SOL": "s"}}, "exactly one entry per asset"),          # XRP missing
+    ({"pronounce": {"BTC": "b", "ETH": "e", "SOL": "s", "XRP": "x", "DOGE": "d"}}, "exactly one entry"),
+    ({"pronounce": {"BTC": "", "ETH": "e", "SOL": "s", "XRP": "x"}}, "non-empty"),
+    ({"pronounce": {"BTC": "-v Alex", "ETH": "e", "SOL": "s", "XRP": "x"}}, "not starting with '-'"),
+    ({"pronounce": {"BTC": "b\nc", "ETH": "e", "SOL": "s", "XRP": "x"}}, "printable"),
+    ({"pronounce": {"BTC": "b" * 31, "ETH": "e", "SOL": "s", "XRP": "x"}}, "at most 30"),
+    ({"pronounce": ["btc"]}, "mapping"),
+])
+def test_voice_is_validated(raw: dict, change: dict, match: str) -> None:
+    raw["alerts"]["voice"].update(change)
+    with pytest.raises(ConfigError, match=match):
+        parse_config(raw)
+
+
+def test_voice_block_is_required(raw: dict) -> None:
+    del raw["alerts"]["voice"]
+    with pytest.raises(ConfigError, match="missing keys"):
+        parse_config(raw)
+
+
+@pytest.mark.parametrize("name", ["B-TC", "../x", "BTC USD", "₿"])
+def test_asset_names_must_be_letters_and_digits(raw: dict, name: str) -> None:
+    raw["assets"][name] = raw["assets"].pop("BTC")
+    with pytest.raises(ConfigError, match="letters and digits"):
+        parse_config(raw)

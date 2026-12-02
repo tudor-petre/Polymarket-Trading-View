@@ -269,3 +269,28 @@ def test_alerts_module_is_pure() -> None:
     # Checked on the syntax tree, not the text, so words in docstrings don't count.
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert not called & {"open", "print", "input", "eval", "exec", "__import__"}
+
+
+# ------------------------------------------------------------ spoken phrase
+
+from view.alerts import clock_key, phrase_key, spoken_phrase  # noqa: E402
+
+PRONOUNCE = {"BTC": "B T C", "ETH": "eth", "SOL": "sol", "XRP": "X R P"}
+
+
+@pytest.mark.parametrize(("coin", "side", "level", "said", "key"), [
+    ("SOL", UP, "0.88", "sol up 88", "sol_up_88"),
+    ("BTC", DOWN, "0.91", "B T C down 91", "btc_down_91"),
+    ("ETH", UP, "0.96", "eth up 96", "eth_up_96"),
+    ("XRP", DOWN, "0.885", "X R P down 88.5", "xrp_down_88_5"),
+])
+def test_spoken_phrase_starts_with_the_coin_as_configured(coin, side, level, said, key) -> None:
+    assert spoken_phrase(coin, side, Decimal(level), PRONOUNCE) == said
+    assert phrase_key(coin, side, Decimal(level)) == key
+
+
+def test_every_coin_side_level_has_a_distinct_safe_key() -> None:
+    keys = {phrase_key(c, s, lv.price) for c in PRONOUNCE for s in (UP, DOWN) for lv in LEVELS}
+    assert len(keys) == 4 * 2 * 3
+    assert all(k.replace("_", "").isalnum() and k.islower() for k in keys)
+    assert clock_key(210) == "clock_210"

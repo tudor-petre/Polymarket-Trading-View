@@ -74,11 +74,19 @@ requirements.txt   # pinned
 - At most once per (window, coin, side, level); reset at each new window.
 - Startup or reconnect mid-window: levels already reached count as fired, silently.
 - Ignore stale or empty books. A gap is not "below"; compare the next valid ask with the last valid one.
-- Message such as "ETH Up 91"; the notification also shows the actual ask.
+- **Detection is as fast as possible:** checked on **every book update** as it arrives (the book feed's `on_book`), and also on each 4 Hz tick. Both share one state, so the once-per-window rule still holds. A book for a window that is not open yet is ignored.
 
-**Clock** (seconds into the window, configurable): 0 "New window", 90 "Entry open", 210 "Thirty seconds", 240 "Stop. Averaging minute." Detect crossings each tick, including the wrap from ~299 s to 0, with no double fires.
+**Price alerts must be heard first and fast:**
+- **Order:** the spoken phrase FIRST, then the level's sound effect. The phrase starts with the coin: "sol up 88", "B T C down 91".
+- **Pronunciation and speaking rate** are set in `config.yaml` (`alerts.voice`): rate 260 words/min by default; BTC and XRP spelled out, ETH as "eth", SOL as "sol".
+- **Pre-rendered:** at startup, every coin × side × level phrase and every clock message (28 files by default) is rendered with `say -r <rate> -o` into one private temp folder (`$TMPDIR`, never ~/Documents or ~/Downloads). An alert just plays its file with `afplay`. Any phrase that isn't rendered (still rendering, failed, file gone) is spoken live with `say -r <rate>`. The folder is deleted on shutdown.
+- **Priority:** a price alert goes ahead of every waiting message, clock messages included, but never cuts off speech already playing. Price alerts stay first-in-first-out among themselves.
+- **Drop rule:** when more than 3 are waiting, drop the oldest *price* message, never a clock one.
+- The console line and the notification are immediate and keep the full text with the actual ask: "SOL Up 88 (ask 0.89)".
 
-**Output:** `afplay` with built-in `/System/Library/Sounds/` sounds (one per level, one for the clock); `say` through ONE queue (when more than 3 are waiting, drop the oldest *price* messages, never clock ones); `osascript` notifications. Use `subprocess` with argument lists (never `shell=True`), never block the event loop, and escape text passed to osascript. Each output can be turned off in config. Every alert also gets a timestamped console line.
+**Clock** (seconds into the window, configurable): 0 "New window", 90 "Entry open", 210 "Thirty seconds", 240 "Stop. Averaging minute." Detect crossings each tick, including the wrap from ~299 s to 0, with no double fires. The clock sound plays at once; the message goes through the voice queue.
+
+**Output:** `afplay` with built-in `/System/Library/Sounds/` sounds (one per level, one for the clock) and for the pre-rendered phrases; `say` for rendering and the live fallback, all speech through ONE queue/worker; `osascript` notifications with the text passed as `argv`. Use `subprocess` with argument lists (never `shell=True`), never block the event loop. Each output can be turned off in config (`--no-voice`: no speech, and the level sound plays at once). Every alert also gets a timestamped console line. `--test-alerts` pre-renders, plays one price alert per level (rotating coin and side), then each clock alert, and exits.
 
 ## The page (v1 spec)
 - Big countdown (time left) with phase colours matching the alerts: wait / entry / last call / averaging minute. Window times in local time.
