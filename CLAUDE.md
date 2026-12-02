@@ -88,11 +88,12 @@ requirements.txt   # pinned
 
 **Output:** `afplay` with built-in `/System/Library/Sounds/` sounds (one per level, one for the clock) and for the pre-rendered phrases; `say` for rendering and the live fallback, all speech through ONE queue/worker; `osascript` notifications with the text passed as `argv`. Use `subprocess` with argument lists (never `shell=True`), never block the event loop. Each output can be turned off in config (`--no-voice`: no speech, and the level sound plays at once). Every alert also gets a timestamped console line. `--test-alerts` pre-renders, plays one price alert per level (rotating coin and side), then each clock alert, and exits.
 
-## The page (v1 spec)
-- Big countdown (time left) with phase colours matching the alerts: wait / entry / last call / averaging minute. Window times in local time.
-- One row or card per coin: Up ask/bid, Down ask/bid (leader highlighted), price to beat, spot composite and its lead over the price to beat. The spot composite is labelled as a **proxy**, not the settlement index.
-- Per-coin data age; grey out and say "stale" past the stale threshold. Show "disconnected" and "no window (maintenance?)" states clearly.
-- A small list of the last ~10 alerts.
+## The page (v1 spec; layout and colours in `docs/ui-redesign.md`)
+- **Alerts are the largest element.** Latest-alert card: the latest ANNOUNCED price alert (never a clock alert, never a silent baseline), e.g. "SOL Up 91 · ask 0.91", "Crossed 91 upward. Next level for this side: 96." Green/red for this window; neutral with "last window" once its window has closed. Below it: the last ~10 alerts (price and clock mixed, newest first) and the "Levels hit this window" grid, read from the alert rules' own state (silent baselines included; resets each window).
+- Clock card: big countdown, phase name and "Next: … in m:ss", window times in local time, and a timebar (Wait / Entry / Last / Locked) whose boundaries come from `config.yaml`, with a moving now-marker.
+- One card per coin: Up and Down tiles (ask and bid in cents, leader filled), price to beat, spot composite and its signed lead (ties count as Up). The spot composite is labelled a **proxy**, not the CF Benchmarks RTI.
+- Per-coin data age; grey out and say "Stale" past the stale threshold. Status cards for disconnected, key rejected, clock offset ≥ 5 s and "no window (maintenance?)"; a reconnect countdown when the page loses its connection.
+- System fonts only (no font files, no external requests); no inline styles or scripts; all price arithmetic (cents, lead side, next level) is done server-side with Decimal.
 - Updates pushed over a local WebSocket, throttled to about 5 per second.
 
 ## How to work in this repo

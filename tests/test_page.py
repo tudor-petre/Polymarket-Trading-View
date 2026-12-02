@@ -189,8 +189,10 @@ def test_every_class_the_js_queries_exists_in_the_template() -> None:
 
 def test_every_css_class_set_by_js_is_styled() -> None:
     set_by_js = {"is-stale", "is-off", "leader", "page-stale", "pos", "neg", "hidden", "chip-ok", "chip-warn",
-                 "chip-bad", "banner-bad", "banner-warn", "banner-info", "phase-wait", "phase-entry",
-                 "phase-lastcall", "phase-avg", "k-price"}
+                 "chip-bad", "banner", "banner-bad", "banner-detail", "phase-wait", "phase-entry",
+                 "phase-lastcall", "phase-avg", "is-up", "is-down", "is-empty", "is-old", "is-hit-up",
+                 "is-hit-down", "lg-cell", "lg-coin", "rl-dot", "dot-up", "dot-down", "dot-clock", "rl-text",
+                 "rl-ask", "rl-time", "is-bad", "is-warn", "is-info", "num", "muted"}
     for cls in set_by_js:
         assert re.search(rf"\.{cls}\b", CSS), cls
 
@@ -218,7 +220,9 @@ def test_every_snapshot_field_the_page_reads_exists(cfg) -> None:
     s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w, book=book())], book_state="connected",
                        spot_connected={"coinbase": True}, clock=ClockInfo(6000, 100),
                        alerts=[AlertLine(NOW, "price", "BTC Up 91 (ask 0.92)", NOW - NOW % 300_000, coin="BTC",
-                                         side="Up", level=Decimal("0.91"), ask=Decimal("0.92"))])
+                                         side="Up", level=Decimal("0.91"), ask=Decimal("0.92"))],
+                       latest_price=AlertLine(NOW, "price", "BTC Up 91 (ask 0.92)", NOW - NOW % 300_000, coin="BTC",
+                                              side="Up", level=Decimal("0.91"), ask=Decimal("0.92")))
     c, a = s["coins"][0], s["alerts"][0]
     for key in set(re.findall(r"\bs\.(\w+)", JS)):
         assert key in s, f"s.{key}"
@@ -232,6 +236,15 @@ def test_every_snapshot_field_the_page_reads_exists(cfg) -> None:
         assert key in s["feeds"], f"s.feeds.{key}"
     for key in set(re.findall(r"\bp\.(\w+)", JS)):
         assert key in s["phases"], f"p.{key}"
+    la = s["latest_price_alert"]
+    for key in set(re.findall(r"\bla\.(\w+)", JS)):
+        assert key in la, f"la.{key}"
+    for key in set(re.findall(r"\blv\.(\w+)", JS)):
+        assert key in s["levels"][0], f"lv.{key}"
+    for side in ("up", "down"):
+        for key in set(re.findall(rf"\bc\.{side}\.(\w+)", JS)):
+            assert key in c[side], f"c.{side}.{key}"
+    assert set(s["levels_hit"]["BTC"]) == {"Up", "Down"}
     for side in ("up", "down"):
         assert set(c[side]) == {"bid", "ask", "bid_c", "ask_c"}
 
