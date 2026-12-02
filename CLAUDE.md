@@ -58,7 +58,9 @@ view/
   notify.py        # macOS output: afplay, say (single queue), osascript notification
   state.py         # in-memory snapshot of all four coins for the page
   server.py        # local HTTP + WebSocket to the browser (127.0.0.1 only)
-  static/index.html  # the page (no external scripts or fonts; works offline)
+  app.py           # orchestrator: discovery, price to beat, clock check, tick (alerts + snapshot)
+  logs.py          # console logging with secret scrubbing (installed first at startup)
+  static/index.html, app.js, style.css  # the page (same-origin files, no inline script/style, no external resources)
 tests/
 config.yaml
 market-rules.md

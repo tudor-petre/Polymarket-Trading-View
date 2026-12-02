@@ -1,10 +1,14 @@
 """Entry point: ``python -m view [--port N] [--no-voice] [--test-alerts]``.
 
+Startup order matters: the secret-scrubbing log formatter is installed FIRST, then
+config.yaml is loaded, then the key; the key's scrubber is attached to the formatter
+the moment the key is loaded, before anything can use it.
+
 ``--test-alerts`` plays every alert once and exits. It loads config.yaml only: it never
 reads the key and never imports anything that talks to the network (exchange, feeds,
 book feed), so it is safe to run at any time.
 
-Exit codes: 0 clean stop, 2 configuration problem.
+Exit codes: 0 clean stop (Ctrl-C), 2 configuration, key or port problem.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import signal
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -89,9 +94,54 @@ def main(argv: Sequence[str] | None = None) -> int:
         cfg = replace(cfg, server=replace(cfg.server, port=args.port))
     if args.test_alerts:
         return asyncio.run(run_test_alerts(cfg, voice=not args.no_voice))
-    log.error("the live view arrives in step 4 (server + app); for now only --test-alerts works")
-    _ = formatter                                    # step 4 adds the key redactor to it
-    return 2
+    try:
+        return asyncio.run(run_live(cfg, formatter, voice=not args.no_voice))
+    except KeyboardInterrupt:
+        return 0
+
+
+async def run_live(cfg, formatter, *, voice: bool) -> int:
+    """Load the key, start the page server and the app; run until Ctrl-C."""
+    from view import credentials
+    from view.app import App
+    from view.exchange import MarketDataConnector, PolymarketReader
+    from view.notify import Notifier
+    from view.server import PageServer
+
+    try:
+        creds = credentials.load_credentials()       # always ~/.config/pm5m-view/credentials.env
+    except credentials.CredentialsError as exc:
+        log.error("API key: %s", exc)
+        log.error("expected %s (folder chmod 700, file chmod 600) with POLYMARKET_US_KEY_ID and "
+                  "POLYMARKET_US_SECRET_KEY", credentials.CREDENTIALS_PATH)
+        return 2
+    connector = MarketDataConnector(creds)
+    formatter.redactors.append(connector.redact)     # from here on every log line is scrubbed of the key
+    r = cfg.rest
+    reader = PolymarketReader(r.min_interval_s, timeout_s=r.timeout_s, normal_max_wait_s=r.normal_max_wait_s,
+                              rate_limit_pause_s=r.rate_limit_pause_s, list_repeat_guard_s=r.list_repeat_guard_s)
+    notifier = Notifier(cfg.alerts, voice=voice)
+    app = App(cfg, reader=reader, notifier=notifier, connector=connector)
+    server = PageServer(cfg.server.port, lambda: app.snapshot_data, push_hz=cfg.server.push_hz)
+    try:
+        await server.start()
+    except OSError as exc:
+        log.error("cannot listen on 127.0.0.1:%d (%s). Is the view already running? Try --port.",
+                  cfg.server.port, exc.strerror or exc)
+        await reader.close()
+        return 2
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, app.stop)
+    log.info("read-only view running: open http://127.0.0.1:%d  (Ctrl-C to stop)", server.port)
+    try:
+        await app.run()
+    finally:
+        await server.stop()
+        await notifier.close()
+        await reader.close()
+    log.info("stopped")
+    return 0
 
 
 if __name__ == "__main__":
