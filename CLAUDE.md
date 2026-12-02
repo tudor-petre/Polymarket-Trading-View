@@ -1,0 +1,94 @@
+# CLAUDE.md — Polymarket Trading View
+
+## What this project is
+A personal **manual-trading screen** for Polymarket US's 5-minute crypto Up/Down markets (BTC, ETH, SOL, XRP), running on the user's Mac. A small Python program holds the API key, reads live market data, and serves a page to the user's browser at `http://127.0.0.1:<port>`. It also plays macOS alerts (sound, voice, notification).
+
+It is **separate from the bot** (`~/Documents/Polymarket 5min Crypto Bot`, repo `tudor-petre/Polymarket-5min-Crypto-Bot`). Never read, edit or run anything in the bot's folder. The bot's recorder runs 24/7 on a VPS with a *different* API key; nothing here may affect it.
+
+Phases:
+1. **v1, read-only:** live prices for all four coins, countdown, price-level and clock alerts. **No order code of any kind.**
+2. **v2, order entry by click:** only after v1 has been used and is stable. Will get its own rules section (size caps, per-window caps, confirmation, CSRF protection) *before* any code is written.
+
+Current phase: **1 (read-only)**. Update this line when the phase changes.
+
+## Market rules (READ FIRST)
+Read `market-rules.md` before touching prices, windows or the countdown. Key points: windows are exact 5-minute UTC slots; settlement is the 60-second average of the CF Benchmarks RTI (not spot); ties go to Up; the last 60 s of each window is the averaging minute.
+
+## Hard rules (never break these)
+1. **Read-only in phase 1.** No order, cancel, position or account endpoints; no private WebSocket (`/v1/ws/private`); never import or call SDK order methods. A test must scan the `view/` package and fail if any order-related endpoint or SDK method name appears.
+2. **Secrets live only in `~/.config/pm5m-view/credentials.env`** (file `600`, folder `700`), outside the repo. Claude Code must **never read, cat, grep, source, edit or list the contents of** that file, nor anything in `~/.config/pm5m/` (the bot's key), nor any `.env`.
+   - The loader (`view/credentials.py`) reads only `POLYMARKET_US_KEY_ID` and `POLYMARKET_US_SECRET_KEY`, ignores every other line, and refuses a file readable by group or others, or a path inside the repo.
+   - Values are wrapped in a `Secret` type and revealed only to sign the markets-WebSocket handshake. Never print, log, commit, or send them to the browser. Logs, errors and tracebacks are scrubbed of the key, secret and signatures.
+3. **Local only.** The server binds to `127.0.0.1`, never `0.0.0.0`. Reject HTTP and WebSocket requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, and WebSocket upgrades whose `Origin` is not the same (blocks DNS-rebinding and other websites talking to it).
+4. **Respect the exchange's limits** (lessons from the bot):
+   - All keyless REST goes through one limiter: at most 1 request per 3 s.
+   - Never repeat an identical list URL within 60 s (the exchange caches `GET /v1/markets` per exact URL for about 36 s), and never vary parameters to get around the cache.
+   - Never change the SDK's User-Agent to avoid Cloudflare's rate limit.
+5. **Exact numbers.** Prices are `Decimal` (or integer ticks), never float, in all logic. Floats only for display.
+6. **UTC internally**, epoch milliseconds. Local time only for display.
+7. **Don't touch the bot.** Never run commands in `~/Documents/Polymarket 5min Crypto Bot`.
+
+## Exchange facts (Polymarket US; verified 2026-11-20/22 in the bot project)
+- SDK `polymarket-us==2.4.1`. Public REST `https://gateway.polymarket.us` needs no key (markets, `/book`, `/bbo`, `/settlement`, `/v1/asset-prices/history`).
+- The markets WebSocket `wss://api.polymarket.us/v1/ws/markets` **requires API keys**. The SDK's WebSocket has no auto-reconnect.
+- Cloudflare limits REST traffic carrying the SDK's User-Agent to roughly 5 requests per 10–15 s (error 1015). So books come from the authenticated markets WebSocket (market data only), and REST stays on a separate keyless client with the limiter above.
+- One book per market (the Up instrument). Down is derived: `down_bid = 1 − up_ask`, `down_ask = 1 − up_bid`.
+- Identify windows by typed fields (`assetPriceTerms.marketType`, `horizon`, `asset.symbol`, `windowStart`/`windowEnd`), not by parsing slugs. Windows are listed about 12 h ahead and open exactly at `windowStart`.
+- The price to beat (`assetPriceTerms.priceToBeat`) is published a few seconds **after** window open, not at second 0.
+- Weekly maintenance (Thursday 6:00–8:00 AM ET): no windows are listed. The page must show this gap clearly, not break.
+
+## Reference code
+`reference/` (gitignored) holds a snapshot of the bot's `bot/`, `tests/` and `requirements.txt`, copied 2026-12-02. It is **read-only source material**:
+- Copy only the modules needed into `view/` and adapt them. Start each copied file with a comment: `# Adapted from Polymarket-5min-Crypto-Bot bot/<file>.py (copied 2026-12-02)`.
+- Never import from `reference/`. Never edit it. It is deleted once v1 is merged.
+- Copy the matching tests too and keep them passing.
+
+## Layout (target for v1)
+```
+view/
+  __main__.py      # python -m view [--port N] [--no-voice] [--test-alerts]
+  config.py        # loads and validates config.yaml
+  credentials.py   # adapted from bot; reads the two key variables
+  exchange.py      # ONLY SDK importer; keyless REST reader + market-data WebSocket connector
+  markets.py       # adapted: find current/next window per coin, price to beat
+  bookfeed.py      # adapted: books from the markets WebSocket, reconnect, stale detection
+  feeds.py         # adapted: public spot WebSockets (RTI constituents), median composite
+  numbers.py, timeutil.py   # adapted helpers
+  alerts.py        # PURE functions: price-level crossings, clock alerts (no I/O)
+  notify.py        # macOS output: afplay, say (single queue), osascript notification
+  state.py         # in-memory snapshot of all four coins for the page
+  server.py        # local HTTP + WebSocket to the browser (127.0.0.1 only)
+  static/index.html  # the page (no external scripts or fonts; works offline)
+tests/
+config.yaml
+market-rules.md
+requirements.txt   # pinned
+```
+
+## Alerts (v1 spec)
+**Price levels** (`config.yaml`, default 0.88, 0.91, 0.96), all four coins, both sides:
+- Price = best **ask** of each side.
+- Fire when the ask crosses **upward**: previous valid ask below the level, current at or above it.
+- At most once per (window, coin, side, level); reset at each new window.
+- Startup or reconnect mid-window: levels already reached count as fired, silently.
+- Ignore stale or empty books. A gap is not "below"; compare the next valid ask with the last valid one.
+- Message such as "ETH Up 91"; the notification also shows the actual ask.
+
+**Clock** (seconds into the window, configurable): 0 "New window", 90 "Entry open", 210 "Thirty seconds", 240 "Stop. Averaging minute." Detect crossings each tick, including the wrap from ~299 s to 0, with no double fires.
+
+**Output:** `afplay` with built-in `/System/Library/Sounds/` sounds (one per level, one for the clock); `say` through ONE queue (when more than 3 are waiting, drop the oldest *price* messages, never clock ones); `osascript` notifications. Use `subprocess` with argument lists (never `shell=True`), never block the event loop, and escape text passed to osascript. Each output can be turned off in config. Every alert also gets a timestamped console line.
+
+## The page (v1 spec)
+- Big countdown (time left) with phase colours matching the alerts: wait / entry / last call / averaging minute. Window times in local time.
+- One row or card per coin: Up ask/bid, Down ask/bid (leader highlighted), price to beat, spot composite and its lead over the price to beat. The spot composite is labelled as a **proxy**, not the settlement index.
+- Per-coin data age; grey out and say "stale" past the stale threshold. Show "disconnected" and "no window (maintenance?)" states clearly.
+- A small list of the last ~10 alerts.
+- Updates pushed over a local WebSocket, throttled to about 5 per second.
+
+## How to work in this repo
+- Plan mode for anything non-trivial. One chunk per branch; one reviewed commit per step.
+- After each step: run `.venv/bin/python -m pytest -q`, show the changed files, summarise each, and **wait for the user's OK before committing**.
+- **Never `git push`**; the user pushes. Merge into `main` with `--no-ff` only after a passing live test.
+- Tests for: crossing logic, clock wrap, Down derivation, credentials loader refusals, the read-only scan, Host/Origin checks, and notifier argument lists (subprocess mocked). No network in tests.
+- Pin dependency versions; use a `.venv` virtual environment.
+- Teach as you go: the user is learning Python, git and trading infrastructure. Explain non-obvious choices briefly.

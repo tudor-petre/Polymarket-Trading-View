@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.config/pm5m/**)",
+      "Edit(~/.config/pm5m/**)",
+      "Read(~/.config/pm5m-view/**)",
+      "Edit(~/.config/pm5m-view/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(~/Documents/Polymarket 5min Crypto Bot/**)",
+      "Edit(~/Documents/Polymarket 5min Crypto Bot/**)",
+      "Edit(./reference/**)",
+      "Bash(git push:*)",
+      "Bash(*pm5m*)",
+      "Bash(env)",
+      "Bash(printenv:*)"
+    ],
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(git merge:*)"
+    ]
+  }
+}
