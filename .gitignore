@@ -7,6 +7,10 @@ data/
 *.db
 *.sqlite*
 
+# logs (the view logs to the console only; never commit a log file)
+*.log
+logs/
+
 # python / mac clutter
 __pycache__/
 *.pyc
