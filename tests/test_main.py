@@ -24,12 +24,12 @@ async def test_test_alerts_plays_the_live_sequence(cfg) -> None:
     3. each clock alert (clock sound, then its message from its file)."""
     spawn = FakeSpawn()
     assert await run_test_alerts(cfg, voice=True, spawn=spawn, pause_s=0) == 0
-    assert len(spawn.renders()) == 28 and {r[2] for r in spawn.renders()} == {"260"}
+    assert len(spawn.renders()) == 29 and {r[2] for r in spawn.renders()} == {"260"}
     assert spawn.heard() == [
         "btc_up_88", "Tink",                                     # "B T C up 88", then its sound
         "eth_down_91", "Glass",                                  # "eth down 91"
         "sol_up_96", "Hero",                                     # "sol up 96"
-        "Ping", "clock_0", "Ping", "clock_90", "Ping", "clock_210", "Ping", "clock_240",
+        "Ping", "clock_0", "Ping", "clock_120", "Ping", "clock_160", "Ping", "clock_210", "Ping", "clock_240",
     ]
     assert spawn.spoken() == []                                  # everything came from pre-rendered files
     notes = [a[-2:] for a in spawn.argvs(OSASCRIPT)]
@@ -42,8 +42,8 @@ async def test_test_alerts_without_voice(cfg) -> None:
     spawn = FakeSpawn()
     await run_test_alerts(cfg, voice=False, spawn=spawn, pause_s=0)
     assert spawn.argvs(SAY) == []                                # no rendering, no speech
-    assert spawn.heard() == ["Tink", "Glass", "Hero", "Ping", "Ping", "Ping", "Ping"]
-    assert len(spawn.argvs(OSASCRIPT)) == 3 + 4
+    assert spawn.heard() == ["Tink", "Glass", "Hero", "Ping", "Ping", "Ping", "Ping", "Ping"]
+    assert len(spawn.argvs(OSASCRIPT)) == 3 + 5
 
 
 def test_test_alerts_imports_nothing_network_related() -> None:

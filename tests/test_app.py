@@ -296,13 +296,13 @@ def ready_app(cfg):
 def test_tick_fires_level_and_clock_alerts_and_logs_them(cfg) -> None:
     app = ready_app(cfg)
     slug = f"btc-{W}"
-    for t, ask in [(W + 80_000, "0.89"), (W + 85_000, "0.90"), (W + 91_000, "0.92")]:
+    for t, ask in [(W + 110_000, "0.89"), (W + 115_000, "0.90"), (W + 121_000, "0.92")]:
         app.books.fresh[slug] = _top(slug, "0.88", ask, t)
         app.books.books[slug] = app.books.fresh[slug]
         app.tick(t)
     assert app.notifier.levels == ["BTC Up 91"]                # 0.89 was the silent baseline
-    assert app.notifier.clocks == ["Entry open"]               # 90 s crossed between 85 s and 91 s
-    assert [a["text"] for a in app.snapshot_data["alerts"]] == ["Entry open", "BTC Up 91 (ask 0.92)"]
+    assert app.notifier.clocks == ["Risk window"]              # 120 s crossed between 115 s and 121 s
+    assert [a["text"] for a in app.snapshot_data["alerts"]] == ["Risk window", "BTC Up 91 (ask 0.92)"]
     c = app.snapshot_data["coins"][0]
     assert c["status"] == "ok" and c["up"]["ask"] == "0.92" and c["down"]["ask"] == "0.12"
 
@@ -399,7 +399,7 @@ def test_snapshot_has_exact_decimal_strings_only(cfg) -> None:
     app.books.fresh[slug] = _top(slug, "0.1", "0.3", W + 1)
     app.tick(W + 1)
     c = app.snapshot_data["coins"][0]
-    assert c["down"] == {"bid": "0.7", "ask": "0.9"}           # 1 - 0.3, 1 - 0.1 exactly
+    assert c["down"] == {"bid": "0.7", "ask": "0.9", "bid_c": "70", "ask_c": "90"}           # 1 - 0.3, 1 - 0.1 exactly
     assert Decimal(c["down"]["bid"]) + Decimal(c["up"]["ask"]) == 1
 
 
@@ -547,3 +547,120 @@ def test_real_book_feed_drives_detection_end_to_end(cfg) -> None:
     app.books.on_message(msg("0.85"), W + 10_000)
     app.books.on_message(msg("0.89"), W + 10_100)
     assert app.notifier.levels == ["BTC Up 88"]                  # no tick ran at all
+
+
+# ------------------------------------------------ latest alert and levels hit (UI Step 2)
+
+
+def test_startup_baseline_counts_in_levels_hit_but_is_never_the_latest_alert(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.92", W + 10_000))          # first book: silent baseline at 0.92
+    app.tick(W + 10_100)
+    s = app.snapshot_data
+    assert s["levels_hit"]["BTC"]["Up"] == ["0.88", "0.91"]      # reached silently: shown in the grid
+    assert s["latest_price_alert"] is None and app.latest_price is None
+    assert [a for a in s["alerts"] if a["kind"] == "price"] == [] and app.notifier.levels == []
+
+
+def test_reconnect_baseline_counts_in_levels_hit_but_never_replaces_the_latest_alert(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.on_book(_top(slug, "0.80", "0.89", W + 11_000))          # announced: BTC Up 88
+    app.books.connects += 1                                      # reconnect ...
+    app.on_book(_top(slug, "0.80", "0.97", W + 12_000))          # ... baseline at 0.97: 91 and 96 silent
+    app.tick(W + 12_100)
+    s = app.snapshot_data
+    assert s["levels_hit"]["BTC"]["Up"] == ["0.88", "0.91", "0.96"]
+    assert s["latest_price_alert"]["label"] == "88" and s["latest_price_alert"]["next_label"] == "91"
+    assert app.notifier.levels == ["BTC Up 88"]
+
+
+def test_latest_alert_is_set_by_announced_alerts_with_full_fields(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.on_book(_top(slug, "0.80", "0.92", W + 10_500))          # announces 88 then 91
+    app.tick(W + 10_600)
+    latest = app.snapshot_data["latest_price_alert"]
+    assert {k: latest[k] for k in ("kind", "coin", "side", "level", "label", "ask", "ask_c", "t_ms",
+                                    "window_open_ms", "next_label", "in_current_window")} == {
+        "kind": "price", "coin": "BTC", "side": "Up", "level": "0.91", "label": "91", "ask": "0.92",
+        "ask_c": "92", "t_ms": W + 10_500, "window_open_ms": W, "next_label": "96", "in_current_window": True}
+
+
+def test_clock_alerts_never_replace_the_latest_price_alert(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 110_000))
+    app.on_book(_top(slug, "0.80", "0.89", W + 115_000))
+    app.tick(W + 115_000)
+    app.tick(W + 121_000)                                        # "Risk window" fires
+    s = app.snapshot_data
+    assert app.notifier.clocks == ["Risk window"]
+    assert s["alerts"][0]["kind"] == "clock" and s["alerts"][0]["at_s"] == 120
+    assert s["latest_price_alert"]["text"] == "BTC Up 88 (ask 0.89)"
+
+
+def test_latest_alert_keeps_its_window_after_it_closes_and_levels_hit_resets(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.on_book(_top(slug, "0.80", "0.85", W + 10_000))
+    app.on_book(_top(slug, "0.80", "0.89", W + 11_000))
+    app.tick(W + 11_100)
+    assert app.snapshot_data["latest_price_alert"]["in_current_window"] is True
+    app.tick(W + 300_500)                                        # the next window is open
+    s = app.snapshot_data
+    assert s["latest_price_alert"]["window_open_ms"] == W         # still shown, marked as last window
+    assert s["latest_price_alert"]["in_current_window"] is False
+    assert s["levels_hit"]["BTC"] == {"Up": [], "Down": []}      # the grid starts over each window
+
+
+def test_voice_flag_in_snapshot(cfg) -> None:
+    app = ready_app(cfg)
+    app.notifier.voice_on = True
+    app.tick(W + 1_000)
+    assert app.snapshot_data["voice_on"] is True
+    app.notifier.voice_on = False
+    app.tick(W + 1_250)
+    assert app.snapshot_data["voice_on"] is False
+
+
+# ------------------------------------------------------------------ risk indicator
+
+
+def test_risk_indicator_samples_fresh_books_once_per_second_into_the_snapshot(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    top = _top(slug, "0.94", "0.96", W + 1_000)
+    for i in range(12):                                          # 12 seconds, 4 ticks per second
+        app.books.fresh[slug] = app.books.books[slug] = top
+        for q in range(4):
+            app.tick(W + 1_000 + i * 1000 + q * 250)
+    r = app.snapshot_data["coins"][0]["risk"]
+    assert r == {"level": "Low", "risk_pct": "5", "samples": 12}
+    assert len(app.risk_states["BTC"].samples) == 12             # not 48: once per second
+
+
+def test_risk_indicator_skips_stale_books_and_needs_ten_samples(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for i in range(15):
+        app.books.fresh[slug] = _top(slug, "0.94", "0.96", W + i * 1000) if i % 2 == 0 else None
+        app.tick(W + 1_000 + i * 1000)
+    r = app.snapshot_data["coins"][0]["risk"]
+    assert r == {"level": None, "risk_pct": None, "samples": 8}  # 8 fresh of 15: below 10 -> "—"
+
+
+def test_risk_indicator_resets_at_the_new_window(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for i in range(12):
+        app.books.fresh[slug] = _top(slug, "0.94", "0.96", W + i * 1000)
+        app.tick(W + 1_000 + i * 1000)
+    assert app.snapshot_data["coins"][0]["risk"]["level"] == "Low"
+    nxt = f"btc-{W + 300_000}"
+    app.books.fresh[nxt] = _top(nxt, "0.50", "0.52", W + 300_500)
+    app.tick(W + 300_500)
+    assert app.snapshot_data["coins"][0]["risk"] == {"level": None, "risk_pct": None, "samples": 1}

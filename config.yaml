@@ -65,7 +65,8 @@ alerts:
     - { price: "0.96", sound: Hero }
   clock:                      # seconds into the window -> spoken message
     - { at_s: 0,   say: "New window" }
-    - { at_s: 90,  say: "Entry open" }
+    - { at_s: 120, say: "Risk window" }
+    - { at_s: 160, say: "Safe window" }
     - { at_s: 210, say: "Thirty seconds" }
     - { at_s: 240, say: "Stop. Averaging minute." }
   clock_sound: Ping
@@ -76,8 +77,15 @@ alerts:
     pronounce: { BTC: "B T C", ETH: "eth", SOL: "sol", XRP: "X R P" }   # how each coin is said
   outputs: { sound: true, voice: true, notification: true }
 
-phases:                       # page colours: wait < entry < last call < averaging minute
-  entry_s: 90
+risk_indicator:               # per-coin risk pill (display only; not trading risk limits): p_eff = mean(q) - stdev(q) of the leader's mid
+  lookback_s: 30              # seconds of 1 s samples used (current window only)
+  min_samples: 10             # fewer fresh samples than this: no level ("—")
+  low_min: "0.90"             # p_eff >= this: Low (quoted: exact decimals)
+  medium_min: "0.75"          # p_eff >= this (and < low_min): Medium; below: High
+
+phases:                       # seconds into the window: wait < risk < safe < last call < locked
+  risk_s: 120                 # Risk window starts
+  safe_s: 160                 # Safe window starts
   last_call_s: 210
   averaging_s: 240            # must be window - 60 s (the averaging minute)
 

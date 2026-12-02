@@ -55,8 +55,11 @@ def test_alert_levels_are_exact_decimals_sorted(cfg) -> None:
 
 def test_clock_alerts_match_claude_md(cfg) -> None:
     assert [(c.at_s, c.say) for c in cfg.alerts.clock] == [
-        (0, "New window"), (90, "Entry open"), (210, "Thirty seconds"), (240, "Stop. Averaging minute.")]
-    assert (cfg.phases.entry_s, cfg.phases.last_call_s, cfg.phases.averaging_s) == (90, 210, 240)
+        (0, "New window"), (120, "Risk window"), (160, "Safe window"), (210, "Thirty seconds"),
+        (240, "Stop. Averaging minute.")]
+    p = cfg.phases
+    assert (p.risk_s, p.safe_s, p.last_call_s, p.averaging_s) == (120, 160, 210, 240)
+    assert not hasattr(p, "entry_s")
 
 
 def test_config_is_immutable(cfg) -> None:
@@ -125,7 +128,12 @@ def test_load_config_errors(tmp_path: Path) -> None:
         ("server.port", "8787", "integer"),
         ("server.push_hz", 10, "outside"),
         ("phases.averaging_s", 230, "240"),
-        ("phases.entry_s", 220, "entry_s < last_call_s"),
+        ("phases.risk_s", 170, "risk_s < safe_s"),            # risk after safe
+        ("phases.safe_s", 120, "risk_s < safe_s"),            # equal to risk
+        ("phases.safe_s", 220, "safe_s < last_call_s"),       # after last call
+        ("phases.last_call_s", 250, "last_call_s < averaging_s"),
+        ("phases.risk_s", 0, "outside"),
+        ("phases.risk_s", 300, "outside"),
         ("alerts.max_late_s", 0, "> 0"),
         ("alerts.outputs.voice", "yes", "true or false"),
         ("assets.BTC.decimals", -1, "outside"),
@@ -201,7 +209,7 @@ def test_clock_alerts_may_be_empty(raw: dict) -> None:
 
 
 @pytest.mark.parametrize("dotted", ["rest.timeout_s", "alerts.outputs", "server", "assets.BTC.venues",
-                                    "book_ws.max_auth_failures"])
+                                    "book_ws.max_auth_failures", "phases.risk_s", "phases.safe_s"])
 def test_missing_keys_rejected(raw: dict, dotted: str) -> None:
     _drop(raw, dotted)
     with pytest.raises(ConfigError, match="missing keys"):
@@ -279,4 +287,39 @@ def test_voice_block_is_required(raw: dict) -> None:
 def test_asset_names_must_be_letters_and_digits(raw: dict, name: str) -> None:
     raw["assets"][name] = raw["assets"].pop("BTC")
     with pytest.raises(ConfigError, match="letters and digits"):
+        parse_config(raw)
+
+
+def test_old_entry_phase_key_is_rejected(raw: dict) -> None:
+    raw["phases"]["entry_s"] = 90
+    with pytest.raises(ConfigError, match="unknown keys"):
+        parse_config(raw)
+
+
+# -------------------------------------------------------------- risk_indicator
+
+
+def test_risk_indicator_defaults(cfg) -> None:
+    r = cfg.risk_indicator
+    assert (r.lookback_s, r.min_samples, r.low_min, r.medium_min) == (30, 10, Decimal("0.90"), Decimal("0.75"))
+
+
+@pytest.mark.parametrize(("change", "match"), [
+    ({"low_min": 0.9}, "quoted string"),
+    ({"medium_min": "0.95"}, "medium_min < low_min"),
+    ({"min_samples": 40}, "cannot exceed lookback_s"),
+    ({"lookback_s": 2}, "outside"),
+    ({"min_samples": 1}, "outside"),
+])
+def test_risk_indicator_is_validated(raw: dict, change: dict, match: str) -> None:
+    raw["risk_indicator"].update(change)
+    with pytest.raises(ConfigError, match=match):
+        parse_config(raw)
+
+
+def test_trading_risk_section_is_still_rejected(raw: dict) -> None:
+    """The indicator is named risk_indicator on purpose: a section called `risk` (the bot's
+    stake limits) must stay impossible in phase 1."""
+    raw["risk"] = {"max_stake_per_order_usd": 10}
+    with pytest.raises(ConfigError, match="unknown keys"):
         parse_config(raw)

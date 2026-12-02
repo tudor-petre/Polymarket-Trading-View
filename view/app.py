@@ -36,6 +36,8 @@ from view.alerts import DOWN, UP, ClockState, SideObservation, update_clock, upd
 from view.config import Config
 from view.exchange import LIVE, ExchangeError, ListRepeatRefused, PolymarketReader
 from view.markets import Anomaly, Window, book_sides, discover, measure_clock_offset, refresh
+from view.numbers import to_decimal
+from view.risk import RiskState, add_sample, assess
 from view.state import (
     BOOK_CLOCK_SKEW,
     BOOK_CLOCK_UNCHECKED,
@@ -82,8 +84,10 @@ class App:
         self.spots = spots
         self.windows: dict[str, dict[int, Window]] = {a: {} for a in cfg.assets}
         self.level_states: dict = {}
+        self.risk_states: dict[str, RiskState] = {}       # per coin: this window's 1 s Up-mid samples
         self.clock_state = ClockState()
         self.alert_log: deque[AlertLine] = deque(maxlen=MAX_ALERTS)
+        self.latest_price: AlertLine | None = None       # latest ANNOUNCED price alert (never a baseline)
         self.clock_info = ClockInfo(None, None)
         self.clock_ok = False
         self.books_task: asyncio.Task | None = None
@@ -284,7 +288,21 @@ class App:
                                                   levels=self.cfg.alerts.levels)
         for ev in events:
             self.notifier.level_alert(ev)
-            self.alert_log.append(AlertLine(now, "level", f"{ev.message} (ask {format(ev.ask, 'f')})"))
+            # Only alerts the rules actually announce get here: silent baseline fires (startup,
+            # reconnect, new window) update level_states but return no event.
+            line = AlertLine(now, "price", f"{ev.message} (ask {format(ev.ask, 'f')})", ev.window_open_ms,
+                             coin=ev.coin, side=ev.side, level=ev.level, ask=ev.ask)
+            self.alert_log.append(line)
+            self.latest_price = line
+
+    def levels_hit(self, open_ms: int) -> dict[str, dict[str, frozenset]]:
+        """Levels done in the window opening at ``open_ms``, per coin and side, read straight
+        from the alert rules' state (silent baseline fires included; nothing recomputed)."""
+        out: dict[str, dict[str, frozenset]] = {}
+        for (coin, side), s in self.level_states.items():
+            if s.window_open_ms == open_ms:
+                out.setdefault(coin, {})[side] = s.fired
+        return out
 
     def on_book(self, top: Any) -> None:
         """Called by the book feed with every fresh book the moment it arrives, so a level
@@ -317,9 +335,22 @@ class App:
                                                     max_late_s=self.cfg.alerts.max_late_s)
         for ev in fire:
             self.notifier.clock_alert(ev)
-            self.alert_log.append(AlertLine(now, "clock", ev.say))
+            self.alert_log.append(AlertLine(now, "clock", ev.say, ev.window_open_ms, at_s=ev.at_s))
         for ev in late:
             log.info("clock alert %ss skipped: noticed %.1fs late", ev.at_s, ev.late_ms / 1000)
+
+        # risk indicator: one fresh-book sample per coin per second (repeats in the same second are ignored)
+        ri = self.cfg.risk_indicator
+        risks = {}
+        for asset, w in cur.items():
+            top = fresh.get(w.slug)
+            fresh_both = top is not None and top.best_bid is not None and top.best_ask is not None
+            self.risk_states[asset] = add_sample(
+                self.risk_states.get(asset), now_ms=now, window_open_ms=w.open_ms,
+                up_bid=to_decimal(top.best_bid) if fresh_both else None,
+                up_ask=to_decimal(top.best_ask) if fresh_both else None)
+            risks[asset] = assess(self.risk_states[asset], now_ms=now, lookback_s=ri.lookback_s,
+                                  low_min=ri.low_min, medium_min=ri.medium_min, min_samples=ri.min_samples)
 
         # snapshot
         coins = []
@@ -332,10 +363,12 @@ class App:
                 book_recv_ms=raw.recv_ms if raw is not None else None,
                 spot=self.spots.composite_mid(rows, asset), spot_venues=len(mine),
                 spot_recv_ms=max((r.recv_ms for r in mine), default=None),
-                ptb_given_up=w is not None and self.ptb_given_up(w, now)))
+                ptb_given_up=w is not None and self.ptb_given_up(w, now), risk=risks.get(asset)))
         self.snapshot_data = build_snapshot(
             self.cfg, now_ms=now, coins=coins, book_state=self.book_state(),
-            spot_connected=dict(self.spots.connected), clock=self.clock_info, alerts=self.alert_log)
+            spot_connected=dict(self.spots.connected), clock=self.clock_info, alerts=self.alert_log,
+            levels_hit=self.levels_hit(open_now), latest_price=self.latest_price,
+            voice_on=bool(getattr(self.notifier, "voice_on", False)))
         for ws in self.windows.values():                  # forget windows that have closed
             for o in [o for o in ws if o < open_now]:
                 del ws[o]

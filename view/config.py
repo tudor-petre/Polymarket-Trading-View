@@ -152,8 +152,17 @@ class AlertsConfig:
 
 
 @dataclass(frozen=True)
+class RiskConfig:
+    lookback_s: int                    # seconds of 1 s samples (current window only)
+    min_samples: int                   # fewer than this: no level
+    low_min: Decimal                   # p_eff >= low_min: Low
+    medium_min: Decimal                # medium_min <= p_eff < low_min: Medium; below: High
+
+
+@dataclass(frozen=True)
 class PhasesConfig:
-    entry_s: int
+    risk_s: int                        # Wait 0-risk_s, then Risk window
+    safe_s: int                        # Safe window
     last_call_s: int
     averaging_s: int
 
@@ -175,6 +184,7 @@ class Config:
     price_to_beat: PriceToBeatConfig
     discovery: DiscoveryConfig
     alerts: AlertsConfig
+    risk_indicator: RiskConfig
     phases: PhasesConfig
     server: ServerConfig
 
@@ -481,16 +491,32 @@ def _parse_alerts(raw: Any, window_s: int, asset_names: tuple[str, ...]) -> Aler
     )
 
 
+def _parse_risk(raw: Any, window_s: int) -> RiskConfig:
+    r = _section(raw, "risk_indicator", {"lookback_s", "min_samples", "low_min", "medium_min"})
+    cfg = RiskConfig(
+        lookback_s=_int(r["lookback_s"], "risk_indicator.lookback_s", minimum=5, maximum=window_s),
+        min_samples=_int(r["min_samples"], "risk_indicator.min_samples", minimum=2, maximum=window_s),
+        low_min=_price(r["low_min"], "risk_indicator.low_min"),
+        medium_min=_price(r["medium_min"], "risk_indicator.medium_min"),
+    )
+    if cfg.min_samples > cfg.lookback_s:
+        raise ConfigError("risk_indicator.min_samples cannot exceed lookback_s (one sample per second)")
+    if not cfg.medium_min < cfg.low_min:
+        raise ConfigError("risk_indicator: need medium_min < low_min")
+    return cfg
+
+
 def _parse_phases(raw: Any, settlement: SettlementConfig) -> PhasesConfig:
-    p = _section(raw, "phases", {"entry_s", "last_call_s", "averaging_s"})
+    p = _section(raw, "phases", {"risk_s", "safe_s", "last_call_s", "averaging_s"})
     window = settlement.window_seconds
     cfg = PhasesConfig(
-        entry_s=_int(p["entry_s"], "phases.entry_s", minimum=1, maximum=window - 1),
+        risk_s=_int(p["risk_s"], "phases.risk_s", minimum=1, maximum=window - 1),
+        safe_s=_int(p["safe_s"], "phases.safe_s", minimum=1, maximum=window - 1),
         last_call_s=_int(p["last_call_s"], "phases.last_call_s", minimum=1, maximum=window - 1),
         averaging_s=_exact(p["averaging_s"], window - settlement.averaging_seconds, "phases.averaging_s"),
     )
-    if not cfg.entry_s < cfg.last_call_s < cfg.averaging_s:
-        raise ConfigError("phases: need entry_s < last_call_s < averaging_s")
+    if not 0 < cfg.risk_s < cfg.safe_s < cfg.last_call_s < cfg.averaging_s < window:
+        raise ConfigError(f"phases: need 0 < risk_s < safe_s < last_call_s < averaging_s < {window}")
     return cfg
 
 
@@ -503,7 +529,7 @@ def _parse_server(raw: Any) -> ServerConfig:
 
 
 TOP_KEYS = {"assets", "settlement", "rest", "ws", "book_ws", "spot", "price_to_beat", "discovery", "alerts",
-            "phases", "server"}
+            "risk_indicator", "phases", "server"}
 
 
 def parse_config(raw: Any) -> Config:
@@ -524,6 +550,7 @@ def parse_config(raw: Any) -> Config:
         price_to_beat=_parse_price_to_beat(top["price_to_beat"], rest),
         discovery=_parse_discovery(top["discovery"]),
         alerts=_parse_alerts(top["alerts"], settlement.window_seconds, tuple(assets)),
+        risk_indicator=_parse_risk(top["risk_indicator"], settlement.window_seconds),
         phases=_parse_phases(top["phases"], settlement),
         server=_parse_server(top["server"]),
     )

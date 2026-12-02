@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -94,9 +95,127 @@ def test_only_the_allow_listed_script_and_stylesheet(page: Collect) -> None:
 
 
 def test_page_says_read_only_and_proxy() -> None:
-    assert "read-only" in HTML and "no orders" in HTML
-    assert "proxy, not the settlement index" in HTML
-    assert "<form" not in HTML.lower() and "<button" not in HTML.lower() and "<input" not in HTML.lower()
+    assert "Polymarket US · read-only" in HTML
+    assert "a proxy, not the CF Benchmarks RTI" in HTML and "Spot proxy" in HTML
+    assert "ties go to Up" in HTML
+    assert "<form" not in HTML.lower() and "<input" not in HTML.lower() and "<select" not in HTML.lower()
+    # Exactly one button: the local Recent "Show all / Show less" toggle (not a form button).
+    assert re.findall(r"<button\b[^>]*>", HTML) == [
+        '<button id="recent-toggle" class="link-button hidden" type="button" aria-expanded="false">']
+
+
+# ------------------------------------------------- fits the window, no page scroll
+
+
+def _rule(selector: str, css: str = CSS) -> str:
+    m = re.search(rf"(?m)^{re.escape(selector)}\s*\{{([^}}]*)\}}", css)
+    assert m, selector
+    return m.group(1)
+
+
+def test_page_itself_never_scrolls_at_normal_sizes() -> None:
+    assert re.search(r"overflow:\s*hidden", _rule("html, body"))
+    page = _rule(".page")
+    assert "height: 100vh" in page and re.search(r"overflow:\s*hidden", page)
+    main = _rule(".main-row")
+    assert "min-height: 0" in main and re.search(r"flex:\s*1 1 auto", main)
+    for sel in (".alerts-col", ".coin-grid", ".recent", ".coin"):
+        assert "min-height: 0" in _rule(sel), sel                 # flex/grid children may shrink
+    assert re.search(r"overflow-y:\s*auto", _rule(".recent-list"))  # the ONLY scroller: inside its panel
+
+
+def test_small_windows_scroll_instead_of_clipping() -> None:
+    m = re.search(r"@media \(max-height: 639px\)[^{]*\{(.*?)\n\}", CSS, re.S)
+    assert m and re.search(r"html, body \{ overflow: auto; \}", m.group(1))
+    assert re.search(r"@media \(max-height: 760px\)\s*\{[^}]*\.footnote \{ display: none; \}", CSS)
+
+
+def test_big_sizes_scale_with_the_viewport_height() -> None:
+    for sel in (".countdown", ".latest-title", ".tile-ask"):
+        assert re.search(r"font-size:\s*clamp\([^)]*vh[^)]*\)", _rule(sel)), sel
+
+
+def test_nothing_below_the_main_row_and_header_is_inside_the_clock_card() -> None:
+    body = HTML.split('<div class="main-row">', 1)[1].split("<template", 1)[0]
+    assert "<footer" not in HTML and "footnote" not in body
+    clock = HTML.split('<section class="card clock-card">', 1)[1].split("</section>", 1)[0]
+    assert "5m Trading View" in clock and 'id="conn"' in clock and 'id="local-clock"' in clock
+    assert clock.index('id="next-phase"') < clock.index('id="window-times"')   # window line under "Next:"
+
+
+def test_recent_toggle_is_wired_locally() -> None:
+    assert 'addEventListener("click", onRecentToggle)' in JS
+    toggle = JS.split("function onRecentToggle()", 1)[1].split("\n  }", 1)[0]
+    assert "recentExpanded = !recentExpanded" in toggle and "renderRecent" in toggle
+    assert "RECENT_COLLAPSED = 3" in JS and "Show all (" in JS and "Show less" in JS
+
+
+def test_segment_labels_draw_above_the_now_marker() -> None:
+    label, marker = _rule(".seg-label"), _rule(".now-marker")
+    z = lambda rule: int(re.search(r"z-index:\s*(\d+)", rule).group(1))   # noqa: E731
+    assert z(label) > z(marker) and "text-shadow" in label and "width: 4px" in marker
+
+
+# --------------------------------------------------------- redesign structure (UI Step 3)
+
+
+def test_redesign_structure_is_present() -> None:
+    ids = set(re.findall(r'\bid="([\w-]+)"', HTML))
+    assert {"latest-alert", "latest-title", "latest-ask", "latest-when", "latest-sub", "alerts", "levels-grid",
+            "timebar", "seg-wait", "seg-risk", "seg-safe", "seg-last", "seg-locked", "phase-marker", "countdown",
+            "next-phase", "window-times", "voice-pill", "local-clock", "conn", "banners", "coins",
+            "coin-template", "state-template"} <= ids
+    for label in ("Latest alert", "Recent", "Levels hit this window", "No price alerts yet this session",
+                  "Wait", "Risk", "Safe", "Last", "Locked", "To beat"):
+        assert label in HTML, label
+    assert [t for t in re.findall(r'class="tick tick-\d">([^<]+)<', HTML)] == \
+        ["0:00", "1:00", "2:00", "3:00", "4:00", "5:00"]
+
+
+SPEC_TOKENS = {
+    "--bg": "#0A0C11", "--surface": "#12161F", "--surface-2": "#181D28", "--border": "#222838",
+    "--border-2": "#262C3B", "--divider": "#1C2130", "--text": "#E6E8EE", "--text-strong": "#F4F6FA",
+    "--muted": "#9097A6", "--muted-2": "#7D8496", "--up": "#1F7A50", "--up-text": "#7FD9A8",
+    "--up-bright": "#5FD49A", "--down": "#C2413E", "--down-text": "#FF9B95", "--down-bright": "#FF8A8F",
+    "--wait": "#333B4C", "--last": "#E0A93A", "--alert-up-bg": "#0F2A1D", "--alert-up-border": "#1F7A50",
+    "--alert-down-bg": "#2B1518", "--alert-down-border": "#5A2328", "--clock-dot": "#6B7385",
+    "--btc": "#F7931A", "--eth": "#7B8CF2", "--sol": "#A97CF8", "--xrp": "#4C9BFF",
+}
+
+
+def test_css_has_the_spec_colour_tokens() -> None:
+    root = re.search(r":root\s*\{(.*?)\}", CSS, re.S).group(1)
+    tokens = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", root))
+    for name, value in SPEC_TOKENS.items():
+        assert tokens.get(name, "").strip().upper() == value.upper(), name
+
+
+def test_system_font_stacks_and_no_font_files() -> None:
+    assert "-apple-system, BlinkMacSystemFont, system-ui, sans-serif" in CSS
+    assert 'ui-monospace, "SF Mono", Menlo, monospace' in CSS
+    assert re.search(r"\.num\s*\{[^}]*tabular-nums", CSS)
+    assert "@font-face" not in CSS and "url(" not in CSS and "Geist" not in CSS
+
+
+def test_every_state_class_the_redesign_uses_is_styled(cfg) -> None:
+    for cls in ("is-up", "is-down", "is-empty", "is-old", "is-hit-up", "is-hit-down", "lg-cell", "lg-coin",
+                "rl-dot", "dot-up", "dot-down", "rl-ask", "rl-time", "state-card", "is-bad", "is-warn",
+                "now-marker", "leader", "is-stale"):
+        assert re.search(rf"\.{cls}\b", CSS), cls
+    for coin in cfg.assets:
+        assert re.search(rf"\.badge-{coin.lower()}\b", CSS), coin
+
+
+def test_timebar_defaults_match_the_configured_phases(cfg) -> None:
+    p, w = cfg.phases, cfg.settlement.window_seconds
+    expected = {"wait": (0, p.risk_s), "risk": (p.risk_s, p.safe_s), "safe": (p.safe_s, p.last_call_s),
+                "last": (p.last_call_s, p.averaging_s), "locked": (p.averaging_s, w)}
+    for seg, (start, end) in expected.items():
+        rule = re.search(rf"\.seg-{seg}\s*\{{([^}}]*)\}}", CSS).group(1)
+        left = float(re.search(r"left:\s*([\d.]+)", rule).group(1))
+        width = float(re.search(r"width:\s*([\d.]+)%", rule).group(1))
+        assert left == pytest.approx(start / w * 100, abs=0.001), seg
+        assert width == pytest.approx((end - start) / w * 100, abs=0.001), seg
 
 
 # --------------------------------------------------------------------- app.js
@@ -126,10 +245,12 @@ def test_every_class_the_js_queries_exists_in_the_template() -> None:
 
 def test_every_css_class_set_by_js_is_styled() -> None:
     set_by_js = {"is-stale", "is-off", "leader", "page-stale", "pos", "neg", "hidden", "chip-ok", "chip-warn",
-                 "chip-bad", "banner-bad", "banner-warn", "banner-info", "phase-wait", "phase-entry",
-                 "phase-lastcall", "phase-avg", "k-level"}
+                 "chip-bad", "banner", "banner-bad", "banner-detail", "phase-wait", "phase-risk", "phase-safe",
+                 "phase-lastcall", "phase-avg", "is-up", "is-down", "is-empty", "is-old", "is-hit-up",
+                 "is-hit-down", "lg-cell", "lg-coin", "rl-dot", "dot-up", "dot-down", "dot-clock", "rl-text",
+                 "rl-ask", "rl-time", "is-bad", "is-warn", "is-info", "num", "muted"}
     for cls in set_by_js:
-        assert re.search(rf"\.{cls}\b", CSS) or cls == "k-level" and ".alert-list .k-level" in CSS, cls
+        assert re.search(rf"\.{cls}\b", CSS), cls
 
 
 def test_js_handles_every_status_and_book_state() -> None:
@@ -154,7 +275,10 @@ def test_every_snapshot_field_the_page_reads_exists(cfg) -> None:
     w, _ = window_from_market(parse_market(load_fixture("market_resolved_btc_5m.json")["market"]), cfg)
     s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w, book=book())], book_state="connected",
                        spot_connected={"coinbase": True}, clock=ClockInfo(6000, 100),
-                       alerts=[AlertLine(NOW, "level", "BTC Up 91 (ask 0.92)")])
+                       alerts=[AlertLine(NOW, "price", "BTC Up 91 (ask 0.92)", NOW - NOW % 300_000, coin="BTC",
+                                         side="Up", level=Decimal("0.91"), ask=Decimal("0.92"))],
+                       latest_price=AlertLine(NOW, "price", "BTC Up 91 (ask 0.92)", NOW - NOW % 300_000, coin="BTC",
+                                              side="Up", level=Decimal("0.91"), ask=Decimal("0.92")))
     c, a = s["coins"][0], s["alerts"][0]
     for key in set(re.findall(r"\bs\.(\w+)", JS)):
         assert key in s, f"s.{key}"
@@ -168,8 +292,17 @@ def test_every_snapshot_field_the_page_reads_exists(cfg) -> None:
         assert key in s["feeds"], f"s.feeds.{key}"
     for key in set(re.findall(r"\bp\.(\w+)", JS)):
         assert key in s["phases"], f"p.{key}"
+    la = s["latest_price_alert"]
+    for key in set(re.findall(r"\bla\.(\w+)", JS)):
+        assert key in la, f"la.{key}"
+    for key in set(re.findall(r"\blv\.(\w+)", JS)):
+        assert key in s["levels"][0], f"lv.{key}"
     for side in ("up", "down"):
-        assert set(c[side]) == {"bid", "ask"}
+        for key in set(re.findall(rf"\bc\.{side}\.(\w+)", JS)):
+            assert key in c[side], f"c.{side}.{key}"
+    assert set(s["levels_hit"]["BTC"]) == {"Up", "Down"}
+    for side in ("up", "down"):
+        assert set(c[side]) == {"bid", "ask", "bid_c", "ask_c"}
 
 
 # ------------------------------------------------------ served by the real server
@@ -196,3 +329,51 @@ def test_read_only_scan_covers_the_page() -> None:
 
     names = {str(p.relative_to(Path(STATIC_DIR).parent)) for p in view_files()}
     assert {"static/index.html", "static/app.js", "static/style.css"} <= names
+
+
+def test_five_phase_timebar_colours_and_no_halfway_line() -> None:
+    root = re.search(r":root\s*\{(.*?)\}", CSS, re.S).group(1)
+    assert re.search(r"--risk:\s*#E07B39", root) and re.search(r"--risk-ink:\s*#1F0E00", root)
+    assert "background: var(--risk)" in _rule(".seg-risk")
+    assert "color: var(--risk-ink)" in _rule(".seg-risk .seg-label")
+    assert "background: var(--up)" in _rule(".seg-safe")
+    assert "background: var(--last)" in _rule(".seg-last") and "color: var(--last-ink)" in _rule(".seg-last .seg-label")
+    assert "background: var(--down)" in _rule(".seg-locked")
+    assert "#F09A5C" in _rule(".phase-risk .phase-name") and "#5FD49A" in _rule(".phase-safe .phase-name")
+    assert "half-mark" not in HTML and "half-mark" not in CSS          # the dotted 2:30 line is gone
+    assert "entry" not in JS.lower() and "seg-entry" not in HTML        # no trace of the old Entry phase
+
+
+def test_js_phase_names_follow_the_snapshot_phases() -> None:
+    for name in ("Risk window", "Safe window", "Last call", "Locked"):
+        assert f'"{name}"' in JS, name
+    for key in ("risk_s", "safe_s", "last_call_s", "averaging_s", "window_s"):
+        assert f"p.{key}" in JS, key
+
+
+# ------------------------------------------------------------------ risk pill
+
+
+def test_risk_pill_colours_and_placement() -> None:
+    assert "#2A2F3B" in _rule(".risk-none")
+    low, med, high = _rule(".risk-low"), _rule(".risk-medium"), _rule(".risk-high")
+    assert "#1F7A50" in low and "#fff" in low
+    assert "#E0A93A" in med and "#1F1600" in med
+    assert "#C2413E" in high and "#fff" in high
+    head = HTML.split('<span class="coin-right">', 1)[1].split("</span>\n      </span>", 1)[0]
+    assert head.index("risk-pill") < head.index("coin-age")          # left of the data age
+    assert 'r.level ? `Risk ${r.risk_pct}% · ${r.level}` : "Risk —"' in JS
+
+
+def test_every_risk_field_the_page_reads_exists(cfg) -> None:
+    from tests.test_state import coin, NOW
+    from view.exchange import parse_market
+    from view.markets import window_from_market
+    from view.state import ClockInfo, build_snapshot
+    from tests.conftest import load_fixture
+
+    w, _ = window_from_market(parse_market(load_fixture("market_resolved_btc_5m.json")["market"]), cfg)
+    s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w)], book_state="connected", spot_connected={},
+                       clock=ClockInfo(None, None), alerts=[])
+    for key in set(re.findall(r"\br\.(\w+)", JS)):
+        assert key in s["coins"][0]["risk"], f"r.{key}"

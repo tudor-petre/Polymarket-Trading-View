@@ -79,20 +79,22 @@ requirements.txt   # pinned
 **Price alerts must be heard first and fast:**
 - **Order:** the spoken phrase FIRST, then the level's sound effect. The phrase starts with the coin: "sol up 88", "B T C down 91".
 - **Pronunciation and speaking rate** are set in `config.yaml` (`alerts.voice`): rate 260 words/min by default; BTC and XRP spelled out, ETH as "eth", SOL as "sol".
-- **Pre-rendered:** at startup, every coin × side × level phrase and every clock message (28 files by default) is rendered with `say -r <rate> -o` into one private temp folder (`$TMPDIR`, never ~/Documents or ~/Downloads). An alert just plays its file with `afplay`. Any phrase that isn't rendered (still rendering, failed, file gone) is spoken live with `say -r <rate>`. The folder is deleted on shutdown.
+- **Pre-rendered:** at startup, every coin × side × level phrase and every clock message (29 files by default: 24 + 5) is rendered with `say -r <rate> -o` into one private temp folder (`$TMPDIR`, never ~/Documents or ~/Downloads). An alert just plays its file with `afplay`. Any phrase that isn't rendered (still rendering, failed, file gone) is spoken live with `say -r <rate>`. The folder is deleted on shutdown.
 - **Priority:** a price alert goes ahead of every waiting message, clock messages included, but never cuts off speech already playing. Price alerts stay first-in-first-out among themselves.
 - **Drop rule:** when more than 3 are waiting, drop the oldest *price* message, never a clock one.
 - The console line and the notification are immediate and keep the full text with the actual ask: "SOL Up 88 (ask 0.89)".
 
-**Clock** (seconds into the window, configurable): 0 "New window", 90 "Entry open", 210 "Thirty seconds", 240 "Stop. Averaging minute." Detect crossings each tick, including the wrap from ~299 s to 0, with no double fires. The clock sound plays at once; the message goes through the voice queue.
+**Clock** (seconds into the window, configurable): 0 "New window", 120 "Risk window", 160 "Safe window", 210 "Thirty seconds", 240 "Stop. Averaging minute." These match the window phases in `config.yaml` (`phases`): Wait 0–120, Risk 120–160, Safe 160–210, Last call 210–240, Locked 240–300 (the averaging minute). Detect crossings each tick, including the wrap from ~299 s to 0, with no double fires. The clock sound plays at once; the message goes through the voice queue.
 
 **Output:** `afplay` with built-in `/System/Library/Sounds/` sounds (one per level, one for the clock) and for the pre-rendered phrases; `say` for rendering and the live fallback, all speech through ONE queue/worker; `osascript` notifications with the text passed as `argv`. Use `subprocess` with argument lists (never `shell=True`), never block the event loop. Each output can be turned off in config (`--no-voice`: no speech, and the level sound plays at once). Every alert also gets a timestamped console line. `--test-alerts` pre-renders, plays one price alert per level (rotating coin and side), then each clock alert, and exits.
 
-## The page (v1 spec)
-- Big countdown (time left) with phase colours matching the alerts: wait / entry / last call / averaging minute. Window times in local time.
-- One row or card per coin: Up ask/bid, Down ask/bid (leader highlighted), price to beat, spot composite and its lead over the price to beat. The spot composite is labelled as a **proxy**, not the settlement index.
-- Per-coin data age; grey out and say "stale" past the stale threshold. Show "disconnected" and "no window (maintenance?)" states clearly.
-- A small list of the last ~10 alerts.
+## The page (v1 spec; layout and colours in `docs/ui-redesign.md`)
+- **Alerts are the largest element.** Latest-alert card: the latest ANNOUNCED price alert (never a clock alert, never a silent baseline), e.g. "SOL Up 91 · ask 0.91", "Crossed 91 upward. Next level for this side: 96." Green/red for this window; neutral with "last window" once its window has closed. Below it: the last ~10 alerts (price and clock mixed, newest first) and the "Levels hit this window" grid, read from the alert rules' own state (silent baselines included; resets each window).
+- Clock card: big countdown, phase name and "Next: … in m:ss", window times in local time, and a timebar (Wait / Risk / Safe / Last / Locked) whose boundaries come from `config.yaml`, with a moving now-marker.
+- One card per coin: Up and Down tiles (ask and bid in cents, leader filled), price to beat, spot composite and its signed lead (ties count as Up). The spot composite is labelled a **proxy**, not the CF Benchmarks RTI.
+- **Risk pill** per coin ("Risk 8% · Low"), computed server-side in `view/risk.py` (pure, Decimal only; settings under `risk_indicator` in `config.yaml`): once per second, the Up mid m = (up bid + up ask) / 2 from a FRESH book (stale/empty skipped), current window only (reset each window); each sample is read from the side that leads NOW (q = m if Up leads, else 1 − m); over the last 30 s, p_eff = mean(q) − population stdev(q), risk = 1 − p_eff clamped to [0, 1]; Low if p_eff ≥ 0.90, Medium if ≥ 0.75, else High; fewer than 10 samples → "Risk —". It is a display aid, not a trading limit (the config section is deliberately not called `risk`).
+- Per-coin data age; grey out and say "Stale" past the stale threshold. Status cards for disconnected, key rejected, clock offset ≥ 5 s and "no window (maintenance?)"; a reconnect countdown when the page loses its connection.
+- System fonts only (no font files, no external requests); no inline styles or scripts; all price arithmetic (cents, lead side, next level) is done server-side with Decimal.
 - Updates pushed over a local WebSocket, throttled to about 5 per second.
 
 ## How to work in this repo
