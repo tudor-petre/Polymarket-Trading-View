@@ -1,0 +1,16 @@
+# secrets
+.env
+.env.*
+
+# data (recorder database gets big; never commit it)
+data/
+*.db
+*.sqlite*
+
+# python / mac clutter
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+
+reference/
