@@ -95,9 +95,71 @@ def test_only_the_allow_listed_script_and_stylesheet(page: Collect) -> None:
 
 
 def test_page_says_read_only_and_proxy() -> None:
-    assert "read-only" in HTML and "no orders" in HTML
-    assert "proxy, not the settlement index" in HTML
+    assert "Polymarket US · read-only" in HTML
+    assert "a proxy, not the CF Benchmarks RTI" in HTML and "Spot proxy" in HTML
+    assert "ties go to Up" in HTML
     assert "<form" not in HTML.lower() and "<button" not in HTML.lower() and "<input" not in HTML.lower()
+
+
+# --------------------------------------------------------- redesign structure (UI Step 3)
+
+
+def test_redesign_structure_is_present() -> None:
+    ids = set(re.findall(r'\bid="([\w-]+)"', HTML))
+    assert {"latest-alert", "latest-title", "latest-ask", "latest-when", "latest-sub", "alerts", "levels-grid",
+            "timebar", "seg-wait", "seg-entry", "seg-last", "seg-locked", "phase-marker", "countdown",
+            "next-phase", "window-times", "voice-pill", "local-clock", "conn", "banners", "coins",
+            "coin-template", "state-template"} <= ids
+    for label in ("Latest alert", "Recent", "Levels hit this window", "No price alerts yet this session",
+                  "Wait", "Entry", "Last", "Locked", "To beat"):
+        assert label in HTML, label
+    assert [t for t in re.findall(r'class="tick tick-\d">([^<]+)<', HTML)] == \
+        ["0:00", "1:00", "2:00", "3:00", "4:00", "5:00"]
+
+
+SPEC_TOKENS = {
+    "--bg": "#0A0C11", "--surface": "#12161F", "--surface-2": "#181D28", "--border": "#222838",
+    "--border-2": "#262C3B", "--divider": "#1C2130", "--text": "#E6E8EE", "--text-strong": "#F4F6FA",
+    "--muted": "#9097A6", "--muted-2": "#7D8496", "--up": "#1F7A50", "--up-text": "#7FD9A8",
+    "--up-bright": "#5FD49A", "--down": "#C2413E", "--down-text": "#FF9B95", "--down-bright": "#FF8A8F",
+    "--wait": "#333B4C", "--last": "#E0A93A", "--alert-up-bg": "#0F2A1D", "--alert-up-border": "#1F7A50",
+    "--alert-down-bg": "#2B1518", "--alert-down-border": "#5A2328", "--clock-dot": "#6B7385",
+    "--btc": "#F7931A", "--eth": "#7B8CF2", "--sol": "#A97CF8", "--xrp": "#4C9BFF",
+}
+
+
+def test_css_has_the_spec_colour_tokens() -> None:
+    root = re.search(r":root\s*\{(.*?)\}", CSS, re.S).group(1)
+    tokens = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", root))
+    for name, value in SPEC_TOKENS.items():
+        assert tokens.get(name, "").strip().upper() == value.upper(), name
+
+
+def test_system_font_stacks_and_no_font_files() -> None:
+    assert "-apple-system, BlinkMacSystemFont, system-ui, sans-serif" in CSS
+    assert 'ui-monospace, "SF Mono", Menlo, monospace' in CSS
+    assert re.search(r"\.num\s*\{[^}]*tabular-nums", CSS)
+    assert "@font-face" not in CSS and "url(" not in CSS and "Geist" not in CSS
+
+
+def test_every_state_class_the_redesign_uses_is_styled(cfg) -> None:
+    for cls in ("is-up", "is-down", "is-empty", "is-old", "is-hit-up", "is-hit-down", "lg-cell", "lg-coin",
+                "rl-dot", "dot-up", "dot-down", "rl-ask", "rl-time", "state-card", "is-bad", "is-warn",
+                "now-marker", "half-mark", "leader", "is-stale"):
+        assert re.search(rf"\.{cls}\b", CSS), cls
+    for coin in cfg.assets:
+        assert re.search(rf"\.badge-{coin.lower()}\b", CSS), coin
+
+
+def test_timebar_defaults_match_the_configured_phases(cfg) -> None:
+    p, w = cfg.phases, cfg.settlement.window_seconds
+    expected = {"wait": (0, p.entry_s), "entry": (p.entry_s, p.last_call_s),
+                "last": (p.last_call_s, p.averaging_s), "locked": (p.averaging_s, w)}
+    for seg, (start, end) in expected.items():
+        rule = re.search(rf"\.seg-{seg}\s*\{{([^}}]*)\}}", CSS).group(1)
+        left = float(re.search(r"left:\s*([\d.]+)", rule).group(1))
+        width = float(re.search(r"width:\s*([\d.]+)%", rule).group(1))
+        assert (left, width) == (start / w * 100, (end - start) / w * 100), seg
 
 
 # --------------------------------------------------------------------- app.js
@@ -130,7 +192,7 @@ def test_every_css_class_set_by_js_is_styled() -> None:
                  "chip-bad", "banner-bad", "banner-warn", "banner-info", "phase-wait", "phase-entry",
                  "phase-lastcall", "phase-avg", "k-price"}
     for cls in set_by_js:
-        assert re.search(rf"\.{cls}\b", CSS) or cls == "k-price" and ".alert-list .k-price" in CSS, cls
+        assert re.search(rf"\.{cls}\b", CSS), cls
 
 
 def test_js_handles_every_status_and_book_state() -> None:

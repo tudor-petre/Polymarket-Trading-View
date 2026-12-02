@@ -4,61 +4,142 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>5-min view (read-only)</title>
+<title>5m Trading View (read-only)</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header id="top" class="phase-wait">
-  <div class="countdown-block">
-    <div id="countdown" class="countdown" aria-live="off">--:--</div>
-    <div id="phase" class="phase-label">connecting…</div>
+<div class="page">
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-icon" aria-hidden="true"><span class="brand-bar b1"></span><span class="brand-bar b2"></span><span class="brand-bar b3"></span></div>
+    <div>
+      <div class="brand-title">5m Trading View</div>
+      <div class="brand-sub">Polymarket US · read-only</div>
+    </div>
   </div>
-  <div class="window-block">
-    <div id="window-times" class="window-times">window --:--:-- → --:--:--</div>
-    <ol class="phase-bar" aria-hidden="true">
-      <li class="seg seg-wait"></li><li class="seg seg-entry"></li><li class="seg seg-lastcall"></li><li class="seg seg-avg"></li>
-    </ol>
-    <div id="phase-marker-track" class="phase-marker-track"><div id="phase-marker" class="phase-marker"></div></div>
-    <div class="legend">wait · entry · last call · averaging minute</div>
-  </div>
-  <div class="status-block">
-    <div id="conn" class="chip chip-bad">page: connecting</div>
-    <div id="books-chip" class="chip">books: –</div>
-    <div id="spot-chip" class="chip">spot: –</div>
-    <div id="clock-note" class="clock-note hidden"></div>
-    <div class="readonly">read-only · no orders</div>
+  <div class="pills">
+    <span id="conn" class="chip">Connecting</span>
+    <span id="books-chip" class="chip">books: –</span>
+    <span id="spot-chip" class="chip">spot: –</span>
+    <span id="voice-pill" class="chip">voice –</span>
+    <span id="local-clock" class="chip num">--:--:--</span>
   </div>
 </header>
 
 <div id="banners" class="banners"></div>
 
-<main id="coins" class="coins"></main>
+<div id="top" class="phase-wait">
+  <section class="card clock-card">
+    <div class="clock-row">
+      <div class="time-left">
+        <div id="countdown" class="countdown num" aria-live="off">--:--</div>
+        <div class="phase-info">
+          <div id="phase" class="phase-name">connecting…</div>
+          <div id="next-phase" class="next-phase">Next: –</div>
+        </div>
+      </div>
+      <div class="clock-side">
+        <div id="window-times" class="window-times">Window –</div>
+        <div id="clock-note" class="clock-note hidden"></div>
+      </div>
+    </div>
+    <div id="timebar" class="timebar phase-bar" aria-hidden="true">
+      <div id="seg-wait" class="seg seg-wait"><span class="seg-label">Wait</span></div>
+      <div id="seg-entry" class="seg seg-entry"><span class="seg-label">Entry</span></div>
+      <div id="seg-last" class="seg seg-last"><span class="seg-label">Last</span></div>
+      <div id="seg-locked" class="seg seg-locked"><span class="seg-label">Locked</span></div>
+      <div class="half-mark"></div>
+      <div id="phase-marker" class="now-marker"></div>
+    </div>
+    <ol class="ticks num" aria-hidden="true">
+      <li class="tick tick-0">0:00</li><li class="tick tick-1">1:00</li><li class="tick tick-2">2:00</li>
+      <li class="tick tick-3">3:00</li><li class="tick tick-4">4:00</li><li class="tick tick-5">5:00</li>
+    </ol>
+  </section>
+</div>
 
-<section class="alerts">
-  <h2>Last alerts</h2>
-  <ol id="alerts" class="alert-list"><li class="muted">none yet</li></ol>
-</section>
+<div class="main-row">
+  <section class="alerts-col">
+    <article id="latest-alert" class="card latest is-empty">
+      <div class="latest-head">
+        <span class="eyebrow">Latest alert</span>
+        <span id="latest-when" class="latest-when num"></span>
+      </div>
+      <div class="latest-main">
+        <span id="latest-title" class="latest-title">No price alerts yet this session</span>
+        <span id="latest-ask" class="latest-ask num"></span>
+      </div>
+      <div id="latest-sub" class="latest-sub"></div>
+    </article>
+
+    <article class="card recent">
+      <h2 class="recent-title">Recent</h2>
+      <ol id="alerts" class="recent-list"><li class="muted">none yet</li></ol>
+    </article>
+
+    <article class="card levels">
+      <h3 class="levels-title">Levels hit this window</h3>
+      <div id="levels-grid" class="levels-grid">
+        <div class="lg-corner"></div>
+        <div class="lg-head lg-head-up">Up</div>
+        <div class="lg-head lg-head-down">Down</div>
+      </div>
+    </article>
+  </section>
+
+  <main id="coins" class="coin-grid"></main>
+</div>
+
+<footer class="footnote">
+  <p>Spot is a median of exchange feeds — a proxy, not the CF Benchmarks RTI.</p>
+  <p>Settlement: 60 s RTI average · ties go to Up</p>
+</footer>
+
+</div>
 
 <template id="coin-template">
-  <article class="coin">
+  <article class="card coin">
     <div class="coin-head">
+      <span class="badge" aria-hidden="true"></span>
       <span class="coin-name"></span>
-      <span class="coin-status"></span>
+      <span class="coin-right">
+        <span class="coin-status"></span>
+        <span class="coin-age ages num"></span>
+      </span>
     </div>
-    <table class="book">
-      <thead><tr><th></th><th>ask</th><th>bid</th></tr></thead>
-      <tbody>
-        <tr class="side side-up"><th>Up</th><td class="up-ask"></td><td class="up-bid"></td></tr>
-        <tr class="side side-down"><th>Down</th><td class="down-ask"></td><td class="down-bid"></td></tr>
-      </tbody>
-    </table>
-    <dl class="facts">
-      <dt>price to beat</dt><dd class="ptb"></dd>
-      <dt>spot <span class="proxy-tag">proxy, not the settlement index</span></dt><dd class="spot"></dd>
-      <dt>lead vs price to beat</dt><dd class="lead"></dd>
-    </dl>
-    <div class="ages"></div>
+    <div class="coin-facts">
+      <div class="fact">
+        <div class="fact-label">To beat</div>
+        <div class="fact-value ptb num"></div>
+      </div>
+      <div class="fact">
+        <div class="fact-label">Spot proxy · lead</div>
+        <div class="fact-value"><span class="spot num"></span> <span class="lead num"></span></div>
+      </div>
+    </div>
+    <div class="tiles">
+      <div class="tile side side-up">
+        <div class="tile-top"><span class="tile-label">Up</span><span class="tile-bid num">bid <span class="up-bid"></span></span></div>
+        <div class="tile-ask num up-ask"></div>
+      </div>
+      <div class="tile side side-down">
+        <div class="tile-top"><span class="tile-label">Down</span><span class="tile-bid num">bid <span class="down-bid"></span></span></div>
+        <div class="tile-ask num down-ask"></div>
+      </div>
+    </div>
+  </article>
+</template>
+
+<template id="state-template">
+  <article class="card state-card">
+    <div class="state-icon" aria-hidden="true"></div>
+    <div class="state-body">
+      <div class="state-title"></div>
+      <div class="state-text"></div>
+      <div class="state-line num"></div>
+    </div>
   </article>
 </template>
 </body>
