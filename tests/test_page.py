@@ -98,7 +98,62 @@ def test_page_says_read_only_and_proxy() -> None:
     assert "Polymarket US · read-only" in HTML
     assert "a proxy, not the CF Benchmarks RTI" in HTML and "Spot proxy" in HTML
     assert "ties go to Up" in HTML
-    assert "<form" not in HTML.lower() and "<button" not in HTML.lower() and "<input" not in HTML.lower()
+    assert "<form" not in HTML.lower() and "<input" not in HTML.lower() and "<select" not in HTML.lower()
+    # Exactly one button: the local Recent "Show all / Show less" toggle (not a form button).
+    assert re.findall(r"<button\b[^>]*>", HTML) == [
+        '<button id="recent-toggle" class="link-button hidden" type="button" aria-expanded="false">']
+
+
+# ------------------------------------------------- fits the window, no page scroll
+
+
+def _rule(selector: str, css: str = CSS) -> str:
+    m = re.search(rf"(?m)^{re.escape(selector)}\s*\{{([^}}]*)\}}", css)
+    assert m, selector
+    return m.group(1)
+
+
+def test_page_itself_never_scrolls_at_normal_sizes() -> None:
+    assert re.search(r"overflow:\s*hidden", _rule("html, body"))
+    page = _rule(".page")
+    assert "height: 100vh" in page and re.search(r"overflow:\s*hidden", page)
+    main = _rule(".main-row")
+    assert "min-height: 0" in main and re.search(r"flex:\s*1 1 auto", main)
+    for sel in (".alerts-col", ".coin-grid", ".recent", ".coin"):
+        assert "min-height: 0" in _rule(sel), sel                 # flex/grid children may shrink
+    assert re.search(r"overflow-y:\s*auto", _rule(".recent-list"))  # the ONLY scroller: inside its panel
+
+
+def test_small_windows_scroll_instead_of_clipping() -> None:
+    m = re.search(r"@media \(max-height: 639px\)[^{]*\{(.*?)\n\}", CSS, re.S)
+    assert m and re.search(r"html, body \{ overflow: auto; \}", m.group(1))
+    assert re.search(r"@media \(max-height: 760px\)\s*\{[^}]*\.footnote \{ display: none; \}", CSS)
+
+
+def test_big_sizes_scale_with_the_viewport_height() -> None:
+    for sel in (".countdown", ".latest-title", ".tile-ask"):
+        assert re.search(r"font-size:\s*clamp\([^)]*vh[^)]*\)", _rule(sel)), sel
+
+
+def test_nothing_below_the_main_row_and_header_is_inside_the_clock_card() -> None:
+    body = HTML.split('<div class="main-row">', 1)[1].split("<template", 1)[0]
+    assert "<footer" not in HTML and "footnote" not in body
+    clock = HTML.split('<section class="card clock-card">', 1)[1].split("</section>", 1)[0]
+    assert "5m Trading View" in clock and 'id="conn"' in clock and 'id="local-clock"' in clock
+    assert clock.index('id="next-phase"') < clock.index('id="window-times"')   # window line under "Next:"
+
+
+def test_recent_toggle_is_wired_locally() -> None:
+    assert 'addEventListener("click", onRecentToggle)' in JS
+    toggle = JS.split("function onRecentToggle()", 1)[1].split("\n  }", 1)[0]
+    assert "recentExpanded = !recentExpanded" in toggle and "renderRecent" in toggle
+    assert "RECENT_COLLAPSED = 3" in JS and "Show all (" in JS and "Show less" in JS
+
+
+def test_segment_labels_draw_above_the_now_marker() -> None:
+    label, marker = _rule(".seg-label"), _rule(".now-marker")
+    z = lambda rule: int(re.search(r"z-index:\s*(\d+)", rule).group(1))   # noqa: E731
+    assert z(label) > z(marker) and "text-shadow" in label and "width: 4px" in marker
 
 
 # --------------------------------------------------------- redesign structure (UI Step 3)

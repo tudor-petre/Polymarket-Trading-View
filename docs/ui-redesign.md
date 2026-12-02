@@ -71,6 +71,18 @@ c. **Levels hit this window** (compact card, 16px radius, 14px padding): heading
 
 4. **Footer** (12px, `--muted-2`): "Spot is a median of exchange feeds — a proxy, not the CF Benchmarks RTI." and "Settlement: 60 s RTI average · ties go to Up".
 
+## Compact layout: fits a 1230×700 viewport with no page scroll (2026-12-02, after the first live run)
+This section **overrides** the sizes above where they differ.
+- **Full-height page:** `html, body { height: 100%; overflow: hidden }`; `.page { height: 100vh; overflow: hidden }`, a column flex with padding 12px 16px and gap 12px. The clock card takes its natural height; the main row is `flex: 1 1 auto; min-height: 0` and fills the rest. Flex/grid children have `min-height: 0` so they can shrink. Nothing below the main row.
+- **Header merged into the clock card's top row:** title (15px) on the left, then the countdown and the phase block, then the pills (28px tall, Live / books / spot / voice / local clock) on the right. The "Window …" line sits under the "Next:" line. The two footer lines become one 11px line under the pills, hidden below 760 px viewport height.
+- **Clock card ~150 px:** padding 14px 20px; countdown `clamp(32px, 6.9vh, 48px)`; "Next:" 17px; window line 12px; timebar 40px tall, radius 12px, segment labels 14px with `z-index: 2` above the now-marker (`z-index: 1`, 4px wide) and a subtle dark `text-shadow`; tick labels 12px.
+- **Latest alert ~125–140 px:** padding 18px; main line `clamp(28px, 6.3vh, 44px)`; ask 18px.
+- **Recent:** the newest 3 rows by default; a real `<button type="button">` "Show all (N)" / "Show less" in the panel header (click handler attached in `app.js`; local UI state only, nothing sent). Expanded, the list scrolls inside its panel (`overflow-y: auto`); the page never scrolls. Rows: text 20px, padding 10px 0. Times `h:mm:ss` in local time without AM/PM, `white-space: nowrap`, column `max-content`.
+- **Levels grid ~150 px:** heading 13px, cells 22px tall, gap 4px, padding 12px 14px.
+- **Coin cards (2 rows fill the remaining height):** padding 14px, gap 10px; "To beat", "Spot proxy" and "Lead" each on one `nowrap` line; tile ask `clamp(18px, 3.4vh, 24px)`.
+- **Display formatting (page only, string-based, no float math):** price to beat and spot as `$59,401.39` (dollar sign and thousands separators from the exact strings); lead with thousands separators; alert asks with trailing zeros stripped (`0.960` → `0.96`).
+- **Smaller windows:** below 640 px tall, or under 1200 px wide (when the columns would wrap), the page scrolls instead of clipping.
+
 ### States
 - Disconnected: full-width banner above the clock card, bg `#2B1518`, border `#5A2328`, title `#FFD3D5`, detail `#E0A9AC`, with reconnect countdown; prices greyed.
 - No window (maintenance?), key rejected, clock offset ≥5 s: surface cards with a 40px icon tile, 17px title, 14px muted explanation, one status line. Same wording as the current page.

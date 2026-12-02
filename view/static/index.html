@@ -11,38 +11,34 @@
 <body>
 <div class="page">
 
-<header class="topbar">
-  <div class="brand">
-    <div class="brand-icon" aria-hidden="true"><span class="brand-bar b1"></span><span class="brand-bar b2"></span><span class="brand-bar b3"></span></div>
-    <div>
-      <div class="brand-title">5m Trading View</div>
-      <div class="brand-sub">Polymarket US · read-only</div>
-    </div>
-  </div>
-  <div class="pills">
-    <span id="conn" class="chip">Connecting</span>
-    <span id="books-chip" class="chip">books: –</span>
-    <span id="spot-chip" class="chip">spot: –</span>
-    <span id="voice-pill" class="chip">voice –</span>
-    <span id="local-clock" class="chip num">--:--:--</span>
-  </div>
-</header>
-
 <div id="banners" class="banners"></div>
 
 <div id="top" class="phase-wait">
   <section class="card clock-card">
     <div class="clock-row">
-      <div class="time-left">
-        <div id="countdown" class="countdown num" aria-live="off">--:--</div>
-        <div class="phase-info">
-          <div id="phase" class="phase-name">connecting…</div>
-          <div id="next-phase" class="next-phase">Next: –</div>
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true"><span class="brand-bar b1"></span><span class="brand-bar b2"></span><span class="brand-bar b3"></span></div>
+        <div>
+          <div class="brand-title">5m Trading View</div>
+          <div class="brand-sub">Polymarket US · read-only</div>
         </div>
       </div>
-      <div class="clock-side">
+      <div id="countdown" class="countdown num" aria-live="off">--:--</div>
+      <div class="phase-info">
+        <div id="phase" class="phase-name">connecting…</div>
+        <div id="next-phase" class="next-phase">Next: –</div>
         <div id="window-times" class="window-times">Window –</div>
+      </div>
+      <div class="clock-side">
+        <div class="pills">
+          <span id="conn" class="chip">Connecting</span>
+          <span id="books-chip" class="chip">books: –</span>
+          <span id="spot-chip" class="chip">spot: –</span>
+          <span id="voice-pill" class="chip">voice –</span>
+          <span id="local-clock" class="chip num">--:--:--</span>
+        </div>
         <div id="clock-note" class="clock-note hidden"></div>
+        <p class="footnote">Spot is a median of exchange feeds — a proxy, not the CF Benchmarks RTI · Settlement: 60 s RTI average · ties go to Up</p>
       </div>
     </div>
     <div id="timebar" class="timebar phase-bar" aria-hidden="true">
@@ -75,7 +71,10 @@
     </article>
 
     <article class="card recent">
-      <h2 class="recent-title">Recent</h2>
+      <div class="recent-head">
+        <h2 class="recent-title">Recent</h2>
+        <button id="recent-toggle" class="link-button hidden" type="button" aria-expanded="false">Show all</button>
+      </div>
       <ol id="alerts" class="recent-list"><li class="muted">none yet</li></ol>
     </article>
 
@@ -92,11 +91,6 @@
   <main id="coins" class="coin-grid"></main>
 </div>
 
-<footer class="footnote">
-  <p>Spot is a median of exchange feeds — a proxy, not the CF Benchmarks RTI.</p>
-  <p>Settlement: 60 s RTI average · ties go to Up</p>
-</footer>
-
 </div>
 
 <template id="coin-template">
@@ -110,14 +104,9 @@
       </span>
     </div>
     <div class="coin-facts">
-      <div class="fact">
-        <div class="fact-label">To beat</div>
-        <div class="fact-value ptb num"></div>
-      </div>
-      <div class="fact">
-        <div class="fact-label">Spot proxy · lead</div>
-        <div class="fact-value"><span class="spot num"></span> <span class="lead num"></span></div>
-      </div>
+      <div class="fact"><span class="fact-label">To beat</span><span class="fact-value ptb num"></span></div>
+      <div class="fact"><span class="fact-label">Spot proxy</span><span class="fact-value spot num"></span></div>
+      <div class="fact"><span class="fact-label">Lead</span><span class="fact-value lead num"></span></div>
     </div>
     <div class="tiles">
       <div class="tile side side-up">

@@ -38,11 +38,35 @@
   let levelHeader = null;
   let reconnectDetail = null;            // the "Reconnecting in N s" line while the page socket is down
 
+  const RECENT_COLLAPSED = 3;            // Recent shows the newest 3 until "Show all" is pressed
   const pad = (n) => String(n).padStart(2, "0");
-  const hms = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
-  const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const h12 = (d) => d.getHours() % 12 || 12;
+  const hms = (ms) => { const d = new Date(ms); return `${h12(d)}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };  // 4:21:06 (local, no AM/PM)
+  const hm = (ms) => { const d = new Date(ms); return `${h12(d)}:${pad(d.getMinutes())}`; };
+
+  // Display-only formatting of EXACT decimal strings: plain string work, never float math.
+  const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");      // "59401" -> "59,401"
+  function splitNum(text) {                     // "-1190.19" -> ["-", "1190", ".19"]
+    const sign = text.startsWith("-") || text.startsWith("+") ? text[0] : "";
+    const body = sign ? text.slice(1) : text;
+    const dot = body.indexOf(".");
+    return [sign, dot < 0 ? body : body.slice(0, dot), dot < 0 ? "" : body.slice(dot)];
+  }
+  function money(text) {                        // "59401.39" -> "$59,401.39"
+    if (text === null || text === undefined) return null;
+    const [sign, int, frac] = splitNum(String(text));
+    return `${sign === "-" ? "-" : ""}$${group(int)}${frac}`;
+  }
+  function grouped(text) {                      // "+1190.19" -> "+1,190.19"
+    const [sign, int, frac] = splitNum(String(text));
+    return `${sign}${group(int)}${frac}`;
+  }
+  function trimZeros(text) {                    // "0.960" -> "0.96", "0.90" -> "0.9"
+    const t = String(text);
+    return t.includes(".") ? t.replace(/0+$/, "").replace(/\.$/, "") : t;
+  }
+  let recentExpanded = false;                   // local UI state only
   const mss = (sec) => `${Math.floor(sec / 60)}:${pad(Math.floor(sec % 60))}`;
-  const dash = (v) => (v === null || v === undefined ? "–" : String(v));
   const centsText = (c) => (c === null || c === undefined ? "–" : `${c}¢`);
   const age = (ms) => (ms === null || ms === undefined ? "–" : `${(ms / 1000).toFixed(1)} s`);
   const serverNow = () => Date.now() + offsetMs;
@@ -127,7 +151,7 @@
       $("latest-sub").textContent = "";
     } else {
       $("latest-title").textContent = `${la.coin} ${la.side} ${la.label}`;
-      $("latest-ask").textContent = `ask ${la.ask}`;
+      $("latest-ask").textContent = `ask ${trimZeros(la.ask)}`;
       const next = la.next_label === null ? "Highest level reached." : `Next level for this side: ${la.next_label}.`;
       $("latest-sub").textContent = `Crossed ${la.label} upward. ${next}`;
     }
@@ -137,17 +161,27 @@
   // ------------------------------------------------------------ recent list
 
   function renderRecent(alerts) {
-    const rows = alerts.map((a) => {
+    const shown = recentExpanded ? alerts : alerts.slice(0, RECENT_COLLAPSED);
+    const rows = shown.map((a) => {
       const li = el("li");
       const dot = a.kind === "price" ? (a.side === "Up" ? "dot-up" : "dot-down") : "dot-clock";
       const text = a.kind === "price" ? `${a.coin} ${a.side} ${a.label}` : a.text;
       li.append(el("span", `rl-dot ${dot}`), el("span", "rl-text", text),
-                el("span", "rl-ask num", a.kind === "price" ? `ask ${a.ask}` : ""),
+                el("span", "rl-ask num", a.kind === "price" ? `ask ${trimZeros(a.ask)}` : ""),
                 el("span", "rl-time num", hms(a.t_ms)));
       return li;
     });
     if (!rows.length) rows.push(el("li", "muted", "none yet"));
     $("alerts").replaceChildren(...rows);
+    const toggle = $("recent-toggle");
+    toggle.classList.toggle("hidden", alerts.length <= RECENT_COLLAPSED);
+    toggle.textContent = recentExpanded ? "Show less" : `Show all (${alerts.length})`;
+    toggle.setAttribute("aria-expanded", recentExpanded ? "true" : "false");
+  }
+
+  function onRecentToggle() {                   // local UI state only: nothing is sent anywhere
+    recentExpanded = !recentExpanded;
+    if (snap) renderRecent(snap.alerts);
   }
 
   // ------------------------------------------------------------ levels grid
@@ -195,15 +229,15 @@
     const staleText = c.book_age_ms === null ? "No book yet" : `Stale ${age(c.book_age_ms)}`;
     q(".coin-status").textContent = stale ? staleText : (COIN_STATUS[c.status] ?? c.status);
     q(".coin-age").textContent = stale ? "" : age(c.book_age_ms);
-    q(".ptb").textContent = c.price_to_beat ?? PTB_TEXT[c.ptb_state] ?? "–";
-    q(".spot").textContent = dash(c.spot);
+    q(".ptb").textContent = money(c.price_to_beat) ?? PTB_TEXT[c.ptb_state] ?? "–";
+    q(".spot").textContent = money(c.spot) ?? "–";
     const lead = q(".lead");
     if (c.lead === null || c.lead_side === null) {
       lead.textContent = "–";
       lead.className = "lead num";
     } else {
       const up = c.lead_side === "Up";                       // spot >= price to beat: ties go to Up
-      lead.textContent = up && !c.lead.startsWith("-") ? `+${c.lead}` : c.lead;
+      lead.textContent = grouped(up && !c.lead.startsWith("-") ? `+${c.lead}` : c.lead);
       lead.className = `lead num ${up ? "pos" : "neg"}`;
     }
     q(".up-ask").textContent = centsText(c.up.ask_c);
@@ -311,6 +345,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    $("recent-toggle").addEventListener("click", onRecentToggle);
     renderClock();
     setInterval(renderClock, 100);
     connect();
