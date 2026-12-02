@@ -112,8 +112,10 @@ def test_coin_status(cfg, window, book_state, has_book, has_window, expected) ->
 
 
 def test_no_window_shows_no_prices(cfg) -> None:
-    c = snap(cfg, [coin(None)])["coins"][0]
+    c = snap(cfg, [coin(None)])["coins"][0]                       # note: coin() includes a book
     assert (c["slug"], c["price_to_beat"], c["spot"], c["lead"], c["ptb_state"]) == (None, None, None, None, "none")
+    assert c["up"] == {"bid": None, "ask": None} and c["down"] == {"bid": None, "ask": None}
+    assert c["leader"] is None and c["status"] == "no_window"
 
 
 def test_price_to_beat_states(cfg, window) -> None:

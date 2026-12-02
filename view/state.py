@@ -85,7 +85,7 @@ def coin_view(c: CoinInput, now_ms: int, book_state: str) -> dict:
         "lead": None,
         "book_age_ms": None if c.book_recv_ms is None else max(0, now_ms - c.book_recv_ms),
     }
-    if c.book is not None:
+    if c.book is not None and w is not None:              # no window: never show prices, whatever arrived
         s = book_sides(c.book)
         out["up"] = {"bid": s.up_bid, "ask": s.up_ask}
         out["down"] = {"bid": s.down_bid, "ask": s.down_ask}
