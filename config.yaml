@@ -1,0 +1,83 @@
+# Polymarket Trading View: configuration (phase 1, read-only).
+# Validated by view/config.py: unknown or missing keys are errors, so a typo fails loudly.
+# There is deliberately NO credentials path here: the key file is always
+# ~/.config/pm5m-view/credentials.env (see view/credentials.py).
+
+assets:                       # market-rules.md section 2
+  BTC: { index: BRTI,       decimals: 2, pm_symbol: btc, price_asset: "crypto:btc",
+         venues: { coinbase: BTC-USD, kraken: BTC/USD, bitstamp: btcusd } }
+  ETH: { index: ETHUSD_RTI, decimals: 2, pm_symbol: eth, price_asset: "crypto:eth",
+         venues: { coinbase: ETH-USD, kraken: ETH/USD, bitstamp: ethusd } }
+  SOL: { index: SOLUSD_RTI, decimals: 4, pm_symbol: sol, price_asset: "crypto:sol",
+         venues: { coinbase: SOL-USD, kraken: SOL/USD, bitstamp: solusd } }
+  XRP: { index: XRPUSD_RTI, decimals: 5, pm_symbol: xrp, price_asset: "crypto:xrp",
+         venues: { coinbase: XRP-USD, kraken: XRP/USD, bitstamp: xrpusd } }
+
+settlement:                   # fixed by the market rules; checked, not tunable
+  window_seconds: 300
+  averaging_seconds: 60
+  samples: 60
+  tie_goes_to: UP
+
+rest:                         # keyless public REST (CLAUDE.md hard rule 4)
+  min_interval_s: 3           # at most 1 request per 3 s (floor 3)
+  timeout_s: 10               # total deadline per request
+  rate_limit_pause_s: 15      # every request waits this long after a 429 / Cloudflare 1015
+  normal_max_wait_s: 15       # a normal-lane request waiting this long goes before live ones
+  list_repeat_guard_s: 60     # an identical GET /v1/markets URL is never sent twice within this
+
+ws:                           # shared by every WebSocket client
+  backoff_base_s: 1           # full-jitter exponential backoff between reconnects
+  backoff_cap_s: 30
+  healthy_reset_s: 60         # a connection up this long resets the backoff
+
+book_ws:                      # authenticated markets WebSocket (market data only)
+  watchdog_s: 30              # no message for this long: reconnect
+  stale_s: 10                 # connection silent this long: books shown as stale
+  quiet_s: 60                 # one market silent this long: its book shown as stale
+  subscribe_retry_s: 5        # a rejected subscription (window not open yet) is retried this often
+  subscribe_lead_s: 10        # subscribe to the next window this long before it opens
+  max_clock_offset_s: 10      # local clock vs exchange; above this the keyed WS is not opened
+  max_auth_failures: 5        # stop retrying the handshake after this many auth rejections ...
+  auth_fail_min_span_s: 120   # ... spanning at least this long
+
+spot:                         # public spot feeds (proxy for the settlement index)
+  venues: [coinbase, kraken, bitstamp]
+  watchdog_s: 30
+  stale_s: 10                 # venue connection silent this long: its price is not used
+  quiet_s: 60                 # one asset silent this long on a venue: not used
+  coinbase_resync_s: 900      # reconnect Coinbase for a fresh snapshot this often
+  divergence_bp: 50           # a venue this far from both others ...
+  divergence_s: 30            # ... for this long is reconnected
+
+price_to_beat:                # published a few seconds after window open (market-rules.md 4.2)
+  first_delay_s: 2
+  poll_s: 3
+  give_up_s: 60
+
+discovery:
+  lookahead_min: 60           # list windows closing within the next hour
+
+alerts:
+  levels:                     # best ASK of each side crossing upward; quote them (exact decimals)
+    - { price: "0.88", sound: Tink }
+    - { price: "0.91", sound: Glass }
+    - { price: "0.96", sound: Hero }
+  clock:                      # seconds into the window -> spoken message
+    - { at_s: 0,   say: "New window" }
+    - { at_s: 90,  say: "Entry open" }
+    - { at_s: 210, say: "Thirty seconds" }
+    - { at_s: 240, say: "Stop. Averaging minute." }
+  clock_sound: Ping
+  max_late_s: 3               # a clock crossing noticed later than this is skipped (e.g. after sleep)
+  voice_queue_max: 3          # more waiting than this: drop the oldest PRICE message
+  outputs: { sound: true, voice: true, notification: true }
+
+phases:                       # page colours: wait < entry < last call < averaging minute
+  entry_s: 90
+  last_call_s: 210
+  averaging_s: 240            # must be window - 60 s (the averaging minute)
+
+server:
+  port: 8787                  # http://127.0.0.1:8787 (never 0.0.0.0)
+  push_hz: 5                  # page updates per second, at most 5
