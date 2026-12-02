@@ -16,6 +16,7 @@ from view.alerts import SIDES, level_label
 from view.config import Config
 from view.exchange import BookTop
 from view.markets import Window, book_sides
+from view.risk import Risk, risk_pct
 from view.numbers import quantize, to_decimal
 
 WINDOW_MS = 300_000
@@ -42,6 +43,7 @@ class CoinInput:
     spot_venues: int                 # how many venues contributed
     spot_recv_ms: int | None         # newest venue quote time among those
     ptb_given_up: bool = False       # price to beat still missing after give_up_s
+    risk: Risk | None = None         # risk indicator for this window (view/risk.py)
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,9 @@ def coin_view(c: CoinInput, now_ms: int, book_state: str) -> dict:
         "spot_age_ms": None if c.spot_recv_ms is None else max(0, now_ms - c.spot_recv_ms),
         "lead": None,
         "book_age_ms": None if c.book_recv_ms is None else max(0, now_ms - c.book_recv_ms),
+        "risk": {"level": c.risk.level if c.risk and w else None,
+                 "risk_pct": risk_pct(c.risk.risk) if c.risk and w else None,
+                 "samples": c.risk.samples if c.risk and w else 0},
     }
     if c.book is not None and w is not None:              # no window: never show prices, whatever arrived
         s = book_sides(c.book)

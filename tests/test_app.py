@@ -625,3 +625,42 @@ def test_voice_flag_in_snapshot(cfg) -> None:
     app.notifier.voice_on = False
     app.tick(W + 1_250)
     assert app.snapshot_data["voice_on"] is False
+
+
+# ------------------------------------------------------------------ risk indicator
+
+
+def test_risk_indicator_samples_fresh_books_once_per_second_into_the_snapshot(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    top = _top(slug, "0.94", "0.96", W + 1_000)
+    for i in range(12):                                          # 12 seconds, 4 ticks per second
+        app.books.fresh[slug] = app.books.books[slug] = top
+        for q in range(4):
+            app.tick(W + 1_000 + i * 1000 + q * 250)
+    r = app.snapshot_data["coins"][0]["risk"]
+    assert r == {"level": "Low", "risk_pct": "5", "samples": 12}
+    assert len(app.risk_states["BTC"].samples) == 12             # not 48: once per second
+
+
+def test_risk_indicator_skips_stale_books_and_needs_ten_samples(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for i in range(15):
+        app.books.fresh[slug] = _top(slug, "0.94", "0.96", W + i * 1000) if i % 2 == 0 else None
+        app.tick(W + 1_000 + i * 1000)
+    r = app.snapshot_data["coins"][0]["risk"]
+    assert r == {"level": None, "risk_pct": None, "samples": 8}  # 8 fresh of 15: below 10 -> "—"
+
+
+def test_risk_indicator_resets_at_the_new_window(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    for i in range(12):
+        app.books.fresh[slug] = _top(slug, "0.94", "0.96", W + i * 1000)
+        app.tick(W + 1_000 + i * 1000)
+    assert app.snapshot_data["coins"][0]["risk"]["level"] == "Low"
+    nxt = f"btc-{W + 300_000}"
+    app.books.fresh[nxt] = _top(nxt, "0.50", "0.52", W + 300_500)
+    app.tick(W + 300_500)
+    assert app.snapshot_data["coins"][0]["risk"] == {"level": None, "risk_pct": None, "samples": 1}

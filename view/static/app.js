@@ -231,6 +231,10 @@
     const staleText = c.book_age_ms === null ? "No book yet" : `Stale ${age(c.book_age_ms)}`;
     q(".coin-status").textContent = stale ? staleText : (COIN_STATUS[c.status] ?? c.status);
     q(".coin-age").textContent = stale ? "" : age(c.book_age_ms);
+    const r = c.risk;                                     // computed server-side with Decimal (view/risk.py)
+    const pill = q(".risk-pill");
+    pill.textContent = r.level ? `Risk ${r.risk_pct}% · ${r.level}` : "Risk —";
+    pill.className = `risk-pill num risk-${r.level ? r.level.toLowerCase() : "none"}`;
     q(".ptb").textContent = money(c.price_to_beat) ?? PTB_TEXT[c.ptb_state] ?? "–";
     q(".spot").textContent = money(c.spot) ?? "–";
     const lead = q(".lead");

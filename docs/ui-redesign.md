@@ -64,7 +64,7 @@ b. **Recent** list (surface card): heading 22px/600. Rows: 12px coloured dot (Up
 c. **Levels hit this window** (compact card, 16px radius, 14px padding): heading 14px. Grid `44px + 6 columns`, header row "Up" (3 cols) / "Down" (3 cols). One row per coin; cells 26px tall, 12px Geist Mono, labels 88/91/96. Fired: Up cell `--up`, Down cell `--down`, white text. Not fired: `--surface-2`, border `--border-2`, text `#8A91A1`. Resets at each new window (follows the same "fired" state as `alerts.py`, including silent baseline fires on start/reconnect).
 
 ### Coin cards (2×2, `grid-template-columns: repeat(auto-fit, minmax(300px, 1fr))`)
-- Header: 30px badge (coin colour, dark letter) + coin name 17px/600. Right: data age (Geist Mono 12px muted), or a "Stale 6.2 s" pill when past the stale threshold; whole card `opacity: .45` when stale.
+- Header: 30px badge (coin colour, dark letter) + coin name 17px/600. Right: the **risk pill** ("Risk 8% · Low", 11px, left of the data age; Low `#1F7A50` bg / white text, Medium `#E0A93A` / `#1F1600`, High `#C2413E` / white, no level `#2A2F3B` "Risk —"), then data age (Geist Mono 12px muted), or a "Stale 6.2 s" pill when past the stale threshold; whole card `opacity: .45` when stale. The risk value comes from the snapshot (`coins[].risk = {level, risk_pct, samples}`, computed in `view/risk.py` with Decimal); the page only displays it.
 - Two-column row: "To beat" + price to beat; "Spot proxy · lead" + signed lead (green if spot ≥ price to beat, else red — ties go to Up).
 - Optional sparkline (see step 4).
 - Up / Down tiles side by side: label + "bid NN" on top (13px), ask 28px Geist Mono. **Leader** tile filled (`--up` / `--down`, white text); other tile `--surface-2` with coloured text. Leader = higher ask.
@@ -92,6 +92,7 @@ This section **overrides** the sizes above where they differ.
 - Per coin: up/down best ask and bid, price to beat, spot composite, data age, stale flag. (Existing.)
 - Window start/end (epoch ms) and server time, so JS can compute secondsIn. (Likely existing.)
 - Alert history entries with: kind (`price`/`clock`), coin, side, level, ask, timestamp. (Check what's sent now.)
+- **Risk indicator** per coin: `{level: "Low"|"Medium"|"High"|null, risk_pct: "8", samples: 30}` (added 2026-12-02; formula in CLAUDE.md "The page").
 - **Fired levels for the current window** per coin/side — new field, read from the same state `alerts.py` uses; don't recompute in JS.
 - Phase thresholds from config (120/160/210/240).
 

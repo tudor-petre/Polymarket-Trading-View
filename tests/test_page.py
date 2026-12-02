@@ -349,3 +349,31 @@ def test_js_phase_names_follow_the_snapshot_phases() -> None:
         assert f'"{name}"' in JS, name
     for key in ("risk_s", "safe_s", "last_call_s", "averaging_s", "window_s"):
         assert f"p.{key}" in JS, key
+
+
+# ------------------------------------------------------------------ risk pill
+
+
+def test_risk_pill_colours_and_placement() -> None:
+    assert "#2A2F3B" in _rule(".risk-none")
+    low, med, high = _rule(".risk-low"), _rule(".risk-medium"), _rule(".risk-high")
+    assert "#1F7A50" in low and "#fff" in low
+    assert "#E0A93A" in med and "#1F1600" in med
+    assert "#C2413E" in high and "#fff" in high
+    head = HTML.split('<span class="coin-right">', 1)[1].split("</span>\n      </span>", 1)[0]
+    assert head.index("risk-pill") < head.index("coin-age")          # left of the data age
+    assert 'r.level ? `Risk ${r.risk_pct}% · ${r.level}` : "Risk —"' in JS
+
+
+def test_every_risk_field_the_page_reads_exists(cfg) -> None:
+    from tests.test_state import coin, NOW
+    from view.exchange import parse_market
+    from view.markets import window_from_market
+    from view.state import ClockInfo, build_snapshot
+    from tests.conftest import load_fixture
+
+    w, _ = window_from_market(parse_market(load_fixture("market_resolved_btc_5m.json")["market"]), cfg)
+    s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w)], book_state="connected", spot_connected={},
+                       clock=ClockInfo(None, None), alerts=[])
+    for key in set(re.findall(r"\br\.(\w+)", JS)):
+        assert key in s["coins"][0]["risk"], f"r.{key}"

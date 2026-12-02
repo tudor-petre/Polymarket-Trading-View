@@ -294,3 +294,32 @@ def test_old_entry_phase_key_is_rejected(raw: dict) -> None:
     raw["phases"]["entry_s"] = 90
     with pytest.raises(ConfigError, match="unknown keys"):
         parse_config(raw)
+
+
+# -------------------------------------------------------------- risk_indicator
+
+
+def test_risk_indicator_defaults(cfg) -> None:
+    r = cfg.risk_indicator
+    assert (r.lookback_s, r.min_samples, r.low_min, r.medium_min) == (30, 10, Decimal("0.90"), Decimal("0.75"))
+
+
+@pytest.mark.parametrize(("change", "match"), [
+    ({"low_min": 0.9}, "quoted string"),
+    ({"medium_min": "0.95"}, "medium_min < low_min"),
+    ({"min_samples": 40}, "cannot exceed lookback_s"),
+    ({"lookback_s": 2}, "outside"),
+    ({"min_samples": 1}, "outside"),
+])
+def test_risk_indicator_is_validated(raw: dict, change: dict, match: str) -> None:
+    raw["risk_indicator"].update(change)
+    with pytest.raises(ConfigError, match=match):
+        parse_config(raw)
+
+
+def test_trading_risk_section_is_still_rejected(raw: dict) -> None:
+    """The indicator is named risk_indicator on purpose: a section called `risk` (the bot's
+    stake limits) must stay impossible in phase 1."""
+    raw["risk"] = {"max_stake_per_order_usd": 10}
+    with pytest.raises(ConfigError, match="unknown keys"):
+        parse_config(raw)

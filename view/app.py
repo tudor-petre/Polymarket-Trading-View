@@ -36,6 +36,8 @@ from view.alerts import DOWN, UP, ClockState, SideObservation, update_clock, upd
 from view.config import Config
 from view.exchange import LIVE, ExchangeError, ListRepeatRefused, PolymarketReader
 from view.markets import Anomaly, Window, book_sides, discover, measure_clock_offset, refresh
+from view.numbers import to_decimal
+from view.risk import RiskState, add_sample, assess
 from view.state import (
     BOOK_CLOCK_SKEW,
     BOOK_CLOCK_UNCHECKED,
@@ -82,6 +84,7 @@ class App:
         self.spots = spots
         self.windows: dict[str, dict[int, Window]] = {a: {} for a in cfg.assets}
         self.level_states: dict = {}
+        self.risk_states: dict[str, RiskState] = {}       # per coin: this window's 1 s Up-mid samples
         self.clock_state = ClockState()
         self.alert_log: deque[AlertLine] = deque(maxlen=MAX_ALERTS)
         self.latest_price: AlertLine | None = None       # latest ANNOUNCED price alert (never a baseline)
@@ -336,6 +339,19 @@ class App:
         for ev in late:
             log.info("clock alert %ss skipped: noticed %.1fs late", ev.at_s, ev.late_ms / 1000)
 
+        # risk indicator: one fresh-book sample per coin per second (repeats in the same second are ignored)
+        ri = self.cfg.risk_indicator
+        risks = {}
+        for asset, w in cur.items():
+            top = fresh.get(w.slug)
+            fresh_both = top is not None and top.best_bid is not None and top.best_ask is not None
+            self.risk_states[asset] = add_sample(
+                self.risk_states.get(asset), now_ms=now, window_open_ms=w.open_ms,
+                up_bid=to_decimal(top.best_bid) if fresh_both else None,
+                up_ask=to_decimal(top.best_ask) if fresh_both else None)
+            risks[asset] = assess(self.risk_states[asset], now_ms=now, lookback_s=ri.lookback_s,
+                                  low_min=ri.low_min, medium_min=ri.medium_min, min_samples=ri.min_samples)
+
         # snapshot
         coins = []
         for asset in self.cfg.assets:
@@ -347,7 +363,7 @@ class App:
                 book_recv_ms=raw.recv_ms if raw is not None else None,
                 spot=self.spots.composite_mid(rows, asset), spot_venues=len(mine),
                 spot_recv_ms=max((r.recv_ms for r in mine), default=None),
-                ptb_given_up=w is not None and self.ptb_given_up(w, now)))
+                ptb_given_up=w is not None and self.ptb_given_up(w, now), risk=risks.get(asset)))
         self.snapshot_data = build_snapshot(
             self.cfg, now_ms=now, coins=coins, book_state=self.book_state(),
             spot_connected=dict(self.spots.connected), clock=self.clock_info, alerts=self.alert_log,
