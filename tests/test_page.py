@@ -162,11 +162,11 @@ def test_segment_labels_draw_above_the_now_marker() -> None:
 def test_redesign_structure_is_present() -> None:
     ids = set(re.findall(r'\bid="([\w-]+)"', HTML))
     assert {"latest-alert", "latest-title", "latest-ask", "latest-when", "latest-sub", "alerts", "levels-grid",
-            "timebar", "seg-wait", "seg-entry", "seg-last", "seg-locked", "phase-marker", "countdown",
+            "timebar", "seg-wait", "seg-risk", "seg-safe", "seg-last", "seg-locked", "phase-marker", "countdown",
             "next-phase", "window-times", "voice-pill", "local-clock", "conn", "banners", "coins",
             "coin-template", "state-template"} <= ids
     for label in ("Latest alert", "Recent", "Levels hit this window", "No price alerts yet this session",
-                  "Wait", "Entry", "Last", "Locked", "To beat"):
+                  "Wait", "Risk", "Safe", "Last", "Locked", "To beat"):
         assert label in HTML, label
     assert [t for t in re.findall(r'class="tick tick-\d">([^<]+)<', HTML)] == \
         ["0:00", "1:00", "2:00", "3:00", "4:00", "5:00"]
@@ -200,7 +200,7 @@ def test_system_font_stacks_and_no_font_files() -> None:
 def test_every_state_class_the_redesign_uses_is_styled(cfg) -> None:
     for cls in ("is-up", "is-down", "is-empty", "is-old", "is-hit-up", "is-hit-down", "lg-cell", "lg-coin",
                 "rl-dot", "dot-up", "dot-down", "rl-ask", "rl-time", "state-card", "is-bad", "is-warn",
-                "now-marker", "half-mark", "leader", "is-stale"):
+                "now-marker", "leader", "is-stale"):
         assert re.search(rf"\.{cls}\b", CSS), cls
     for coin in cfg.assets:
         assert re.search(rf"\.badge-{coin.lower()}\b", CSS), coin
@@ -208,13 +208,14 @@ def test_every_state_class_the_redesign_uses_is_styled(cfg) -> None:
 
 def test_timebar_defaults_match_the_configured_phases(cfg) -> None:
     p, w = cfg.phases, cfg.settlement.window_seconds
-    expected = {"wait": (0, p.entry_s), "entry": (p.entry_s, p.last_call_s),
+    expected = {"wait": (0, p.risk_s), "risk": (p.risk_s, p.safe_s), "safe": (p.safe_s, p.last_call_s),
                 "last": (p.last_call_s, p.averaging_s), "locked": (p.averaging_s, w)}
     for seg, (start, end) in expected.items():
         rule = re.search(rf"\.seg-{seg}\s*\{{([^}}]*)\}}", CSS).group(1)
         left = float(re.search(r"left:\s*([\d.]+)", rule).group(1))
         width = float(re.search(r"width:\s*([\d.]+)%", rule).group(1))
-        assert (left, width) == (start / w * 100, (end - start) / w * 100), seg
+        assert left == pytest.approx(start / w * 100, abs=0.001), seg
+        assert width == pytest.approx((end - start) / w * 100, abs=0.001), seg
 
 
 # --------------------------------------------------------------------- app.js
@@ -244,7 +245,7 @@ def test_every_class_the_js_queries_exists_in_the_template() -> None:
 
 def test_every_css_class_set_by_js_is_styled() -> None:
     set_by_js = {"is-stale", "is-off", "leader", "page-stale", "pos", "neg", "hidden", "chip-ok", "chip-warn",
-                 "chip-bad", "banner", "banner-bad", "banner-detail", "phase-wait", "phase-entry",
+                 "chip-bad", "banner", "banner-bad", "banner-detail", "phase-wait", "phase-risk", "phase-safe",
                  "phase-lastcall", "phase-avg", "is-up", "is-down", "is-empty", "is-old", "is-hit-up",
                  "is-hit-down", "lg-cell", "lg-coin", "rl-dot", "dot-up", "dot-down", "dot-clock", "rl-text",
                  "rl-ask", "rl-time", "is-bad", "is-warn", "is-info", "num", "muted"}
@@ -328,3 +329,23 @@ def test_read_only_scan_covers_the_page() -> None:
 
     names = {str(p.relative_to(Path(STATIC_DIR).parent)) for p in view_files()}
     assert {"static/index.html", "static/app.js", "static/style.css"} <= names
+
+
+def test_five_phase_timebar_colours_and_no_halfway_line() -> None:
+    root = re.search(r":root\s*\{(.*?)\}", CSS, re.S).group(1)
+    assert re.search(r"--risk:\s*#E07B39", root) and re.search(r"--risk-ink:\s*#1F0E00", root)
+    assert "background: var(--risk)" in _rule(".seg-risk")
+    assert "color: var(--risk-ink)" in _rule(".seg-risk .seg-label")
+    assert "background: var(--up)" in _rule(".seg-safe")
+    assert "background: var(--last)" in _rule(".seg-last") and "color: var(--last-ink)" in _rule(".seg-last .seg-label")
+    assert "background: var(--down)" in _rule(".seg-locked")
+    assert "#F09A5C" in _rule(".phase-risk .phase-name") and "#5FD49A" in _rule(".phase-safe .phase-name")
+    assert "half-mark" not in HTML and "half-mark" not in CSS          # the dotted 2:30 line is gone
+    assert "entry" not in JS.lower() and "seg-entry" not in HTML        # no trace of the old Entry phase
+
+
+def test_js_phase_names_follow_the_snapshot_phases() -> None:
+    for name in ("Risk window", "Safe window", "Last call", "Locked"):
+        assert f'"{name}"' in JS, name
+    for key in ("risk_s", "safe_s", "last_call_s", "averaging_s", "window_s"):
+        assert f"p.{key}" in JS, key

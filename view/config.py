@@ -153,7 +153,8 @@ class AlertsConfig:
 
 @dataclass(frozen=True)
 class PhasesConfig:
-    entry_s: int
+    risk_s: int                        # Wait 0-risk_s, then Risk window
+    safe_s: int                        # Safe window
     last_call_s: int
     averaging_s: int
 
@@ -482,15 +483,16 @@ def _parse_alerts(raw: Any, window_s: int, asset_names: tuple[str, ...]) -> Aler
 
 
 def _parse_phases(raw: Any, settlement: SettlementConfig) -> PhasesConfig:
-    p = _section(raw, "phases", {"entry_s", "last_call_s", "averaging_s"})
+    p = _section(raw, "phases", {"risk_s", "safe_s", "last_call_s", "averaging_s"})
     window = settlement.window_seconds
     cfg = PhasesConfig(
-        entry_s=_int(p["entry_s"], "phases.entry_s", minimum=1, maximum=window - 1),
+        risk_s=_int(p["risk_s"], "phases.risk_s", minimum=1, maximum=window - 1),
+        safe_s=_int(p["safe_s"], "phases.safe_s", minimum=1, maximum=window - 1),
         last_call_s=_int(p["last_call_s"], "phases.last_call_s", minimum=1, maximum=window - 1),
         averaging_s=_exact(p["averaging_s"], window - settlement.averaging_seconds, "phases.averaging_s"),
     )
-    if not cfg.entry_s < cfg.last_call_s < cfg.averaging_s:
-        raise ConfigError("phases: need entry_s < last_call_s < averaging_s")
+    if not 0 < cfg.risk_s < cfg.safe_s < cfg.last_call_s < cfg.averaging_s < window:
+        raise ConfigError(f"phases: need 0 < risk_s < safe_s < last_call_s < averaging_s < {window}")
     return cfg
 
 

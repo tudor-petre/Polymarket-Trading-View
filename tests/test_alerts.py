@@ -181,8 +181,8 @@ def test_valid_ask(ask: str, ok: bool) -> None:
 
 # -------------------------------------------------------------------- clock
 
-CLOCK = (ClockAlert(0, "New window"), ClockAlert(90, "Entry open"), ClockAlert(210, "Thirty seconds"),
-         ClockAlert(240, "Stop. Averaging minute."))
+CLOCK = (ClockAlert(0, "New window"), ClockAlert(120, "Risk window"), ClockAlert(160, "Safe window"),
+         ClockAlert(210, "Thirty seconds"), ClockAlert(240, "Stop. Averaging minute."))
 
 
 def ticks(times_ms, *, state=None, late_s=3.0):
@@ -200,13 +200,13 @@ def every(start_ms, end_ms, step_ms=250):
 
 
 def test_first_tick_is_a_silent_baseline() -> None:
-    _, fired, _ = ticks([W + 100_000])                      # started at 100 s: 0 and 90 already passed
+    _, fired, _ = ticks([W + 130_000])                      # started at 130 s: 0 and 120 already passed
     assert fired == []
 
 
 def test_whole_window_fires_each_offset_once_in_order() -> None:
     _, fired, skipped = ticks(every(W - 1_000, W2 + 1_000))
-    assert fired == [(W, 0), (W, 90), (W, 210), (W, 240), (W2, 0)]
+    assert fired == [(W, 0), (W, 120), (W, 160), (W, 210), (W, 240), (W2, 0)]
     assert skipped == []
 
 
@@ -216,8 +216,8 @@ def test_wrap_from_299_to_0_fires_new_window_once() -> None:
 
 
 def test_exact_instant_fires_and_never_twice() -> None:
-    _, fired, _ = ticks([W + 89_999, W + 90_000, W + 90_000, W + 90_001])
-    assert fired == [(W, 90)]
+    _, fired, _ = ticks([W + 119_999, W + 120_000, W + 120_000, W + 120_001])
+    assert fired == [(W, 120)]
 
 
 def test_late_crossing_is_skipped_not_announced() -> None:
@@ -232,9 +232,9 @@ def test_crossing_within_max_late_fires() -> None:
 
 
 def test_clock_jumping_back_does_not_double_fire() -> None:
-    state, fired, _ = ticks([W + 89_000, W + 90_500])
-    assert fired == [(W, 90)]
-    _, fired, _ = ticks([W + 85_000, W + 89_500, W + 90_200], state=state)   # NTP stepped the clock back
+    state, fired, _ = ticks([W + 119_000, W + 120_500])
+    assert fired == [(W, 120)]
+    _, fired, _ = ticks([W + 115_000, W + 119_500, W + 120_200], state=state)   # NTP stepped the clock back
     assert fired == []
 
 
@@ -294,3 +294,16 @@ def test_every_coin_side_level_has_a_distinct_safe_key() -> None:
     assert len(keys) == 4 * 2 * 3
     assert all(k.replace("_", "").isalnum() and k.islower() for k in keys)
     assert clock_key(210) == "clock_210"
+
+
+
+def test_clock_schedule_matches_config(cfg) -> None:
+    """These tests use the same schedule as config.yaml (Risk 120, Safe 160)."""
+    assert tuple(cfg.alerts.clock) == CLOCK
+
+
+def test_risk_and_safe_fire_once_each_even_when_ticks_straddle_both() -> None:
+    _, fired, _ = ticks([W + 119_000, W + 121_000, W + 159_500, W + 160_500, W + 161_000])
+    assert fired == [(W, 120), (W, 160)]
+    _, fired, _ = ticks([W + 118_000, W + 120_900, W + 159_000, W + 162_000])      # 2.9 s and 2 s late: still fire
+    assert fired == [(W, 120), (W, 160)]

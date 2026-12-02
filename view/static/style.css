@@ -14,7 +14,7 @@
   --text: #E6E8EE; --text-strong: #F4F6FA; --muted: #9097A6; --muted-2: #7D8496;
   --up: #1F7A50; --up-text: #7FD9A8; --up-bright: #5FD49A;
   --down: #C2413E; --down-text: #FF9B95; --down-bright: #FF8A8F;
-  --wait: #333B4C; --last: #E0A93A; --last-ink: #1F1600;
+  --wait: #333B4C; --risk: #E07B39; --risk-ink: #1F0E00; --last: #E0A93A; --last-ink: #1F1600;
   --alert-up-bg: #0F2A1D; --alert-up-border: #1F7A50;
   --alert-down-bg: #2B1518; --alert-down-border: #5A2328;
   --clock-dot: #6B7385; --dot-up: #3FB97A; --dot-down: #E5534B; --cell-off: #8A91A1;
@@ -84,7 +84,8 @@ h2, h3, p { margin: 0; }
 
 /* phase colours on the phase label (#top carries the phase class) */
 .phase-wait .phase-name { color: var(--muted); }
-.phase-entry .phase-name { color: var(--up-bright); }
+.phase-risk .phase-name { color: #F09A5C; }
+.phase-safe .phase-name { color: #5FD49A; }
 .phase-lastcall .phase-name { color: var(--last); }
 .phase-avg .phase-name { color: var(--down-bright); }
 
@@ -92,12 +93,13 @@ h2, h3, p { margin: 0; }
 .seg { position: absolute; top: 0; bottom: 0; display: flex; align-items: flex-end; }
 .seg-label { position: relative; z-index: 2; font-size: 14px; font-weight: 600; padding: 0 0 6px 12px; color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }              /* labels sit ABOVE the now-marker */
-.seg-wait { left: 0; width: 30%; background: var(--wait); }  /* defaults = config 90/210/240; app.js sets the real ones */
-.seg-entry { left: 30%; width: 40%; background: var(--up); }
+.seg-wait { left: 0; width: 40%; background: var(--wait); }  /* defaults = config 120/160/210/240; app.js sets the real ones */
+.seg-risk { left: 40%; width: 13.3333%; background: var(--risk); }
+.seg-risk .seg-label { color: var(--risk-ink); text-shadow: 0 1px 1px rgba(255, 255, 255, .25); }
+.seg-safe { left: 53.3333%; width: 16.6667%; background: var(--up); }
 .seg-last { left: 70%; width: 10%; background: var(--last); }
 .seg-last .seg-label { color: var(--last-ink); text-shadow: 0 1px 1px rgba(255, 255, 255, .25); }
 .seg-locked { left: 80%; width: 20%; background: var(--down); }
-.half-mark { position: absolute; z-index: 1; top: 0; bottom: 0; left: 50%; border-left: 2px dotted rgba(255, 255, 255, .7); }
 .now-marker { position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; width: 4px; margin-left: -2px; background: #fff;
   box-shadow: 0 0 0 2px var(--bg); }
 .ticks { position: relative; list-style: none; margin: 4px 0 0; padding: 0; height: 15px; font-size: 12px; color: var(--muted); }

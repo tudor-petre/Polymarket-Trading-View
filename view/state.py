@@ -178,7 +178,7 @@ def build_snapshot(cfg: Config, *, now_ms: int, coins: Sequence[CoinInput], book
         "voice_on": voice_on,
         "now_ms": now_ms,
         "window": {"open_ms": open_ms, "close_ms": open_ms + WINDOW_MS},
-        "phases": {"entry_s": cfg.phases.entry_s, "last_call_s": cfg.phases.last_call_s,
+        "phases": {"risk_s": cfg.phases.risk_s, "safe_s": cfg.phases.safe_s, "last_call_s": cfg.phases.last_call_s,
                    "averaging_s": cfg.phases.averaging_s, "window_s": cfg.settlement.window_seconds},
         "coins": [coin_view(c, now_ms, book_state) for c in coins],
         "feeds": {"book": book_state, "spot": dict(spot_connected)},

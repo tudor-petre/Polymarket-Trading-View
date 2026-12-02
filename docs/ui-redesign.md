@@ -8,7 +8,7 @@ Restyle the page and reorganise it so **alerts are the largest element**. Allowe
 ## CSP-safe styling (important)
 - No `style="..."` attributes in HTML and no `setAttribute('style', …)`. All static styling goes in `style.css` as classes.
 - Live values (phase marker position, phase colours, stale state, leader side) are applied from `app.js` with **CSSOM**: `el.style.left = '44.3%'`, `el.classList.toggle('is-stale', …)`. CSSOM assignments are allowed under a strict `style-src`.
-- Prefer class toggles (`.is-up-lead`, `.is-down-lead`, `.is-stale`, `.phase-entry` …) over setting colours from JS.
+- Prefer class toggles (`.is-up-lead`, `.is-down-lead`, `.is-stale`, `.phase-risk` …) over setting colours from JS.
 
 ## Font
 - **Geist** (text) and **Geist Mono** (all numbers: prices, countdown, times). SIL Open Font License; download the variable `woff2` files from fonts.google.com (Geist, Geist Mono) or github.com/vercel/geist-font, put them in `view/static/fonts/` with `OFL.txt`.
@@ -32,7 +32,8 @@ Restyle the page and reorganise it so **alerts are the largest element**. Allowe
 | `--muted-2` | `#7D8496` | footnotes |
 | `--up` | `#1F7A50` | Up fill (white text) |
 | `--up-text` | `#7FD9A8` | Up text on dark |
-| `--up-bright` | `#5FD49A` | positive lead, entry label |
+| `--up-bright` | `#5FD49A` | positive lead, Safe phase label |
+| `--risk` | `#E07B39` | timebar Risk (dark text `#1F0E00`, `--risk-ink`); Risk phase label `#F09A5C` |
 | `--down` | `#C2413E` | Down fill (white text) |
 | `--down-text` | `#FF9B95` | Down text on dark |
 | `--down-bright` | `#FF8A8F` | negative lead |
@@ -51,10 +52,10 @@ Radii: cards 20px, tiles 12px, pills 999px. Card padding 16–24px. Gaps 16px be
    - Left: time left, Geist Mono 72px/600. Next to it: phase name (13px, uppercase, 0.08em tracking, phase colour) and "Next: {phase} in {m:ss}" (20px/600).
    - Right: "Window 3:10–3:15 PM · next opens 3:15" (muted, local time).
    - **Timebar** below: 64px tall, 16px radius, 2px border `#3A4254`, `overflow:hidden`. Four absolutely-positioned segments with labels bottom-left (16px, padding 0 0 10px 14px):
-     Wait 0–90 s (0–30%) `--wait` · Entry 90–210 s (30–70%) `--up` · Last 210–240 s (70–80%) `--last` · Locked 240–300 s (80–100%) `--down`.
-     Dotted 2px line at 50% (2:30), `rgba(255,255,255,.7)`. Now-marker: 6px white bar, full height, `box-shadow: 0 0 0 2px var(--bg)`, `left` set from JS = secondsIn/300.
+     Wait 0–120 s (0–40%) `--wait` · Risk 120–160 s (40–53.3%) `--risk`, text `#1F0E00` · Safe 160–210 s (53.3–70%) `--up`, white text · Last 210–240 s (70–80%) `--last`, text `#1F1600` · Locked 240–300 s (80–100%) `--down`. (Changed 2026-12-02: the old Entry 90–210 phase was split into Risk + Safe, and the dotted 2:30 line removed.)
+     Now-marker: 6px white bar, full height, `box-shadow: 0 0 0 2px var(--bg)`, `left` set from JS = secondsIn/300.
    - Tick labels under the bar: 0:00, 1:00 … 5:00 (Geist Mono 14px, muted); first left-aligned, last right-aligned, others centred.
-   - Phase boundaries come from `config.yaml` clock seconds (90/210/240), not hard-coded in JS.
+   - Phase boundaries come from `config.yaml` `phases` (risk_s 120, safe_s 160, last_call_s 210, averaging_s 240), not hard-coded in JS. Phase names: Wait, Risk window (`#F09A5C`), Safe window (`#5FD49A`), Last call, Locked; "Next: …" follows them.
 3. **Main row** (flex, wraps): **alerts column** `flex: 1 1 520px` on the left, **coin grid** `flex: 1 1 640px` on the right. Below ~1200px wide the coins wrap under the alerts.
 
 ### Alerts column (the biggest thing on screen)
@@ -92,7 +93,7 @@ This section **overrides** the sizes above where they differ.
 - Window start/end (epoch ms) and server time, so JS can compute secondsIn. (Likely existing.)
 - Alert history entries with: kind (`price`/`clock`), coin, side, level, ask, timestamp. (Check what's sent now.)
 - **Fired levels for the current window** per coin/side — new field, read from the same state `alerts.py` uses; don't recompute in JS.
-- Clock thresholds from config (90/210/240).
+- Phase thresholds from config (120/160/210/240).
 
 ## Build order (one branch `view-ui`, one reviewed commit per step)
 1. Fonts: files + OFL, `/fonts/` allow-listed route, CSP `font-src 'self'`, tests (route serves only listed names, Host check applies, CSP header contains `font-src 'self'`).

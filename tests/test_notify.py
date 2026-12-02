@@ -154,10 +154,10 @@ async def test_console_line_for_every_alert(cfg, caplog) -> None:
     n, _ = notifier(cfg)
     with caplog.at_level(logging.INFO, logger="view.alerts"):
         n.level_alert(eth_up_91())
-        n.clock_alert(ClockEvent(0, 90, "Entry open", 0))
+        n.clock_alert(ClockEvent(0, 120, "Risk window", 0))
         await settle(n)
     lines = [r.getMessage() for r in caplog.records if r.name == "view.alerts"]
-    assert "ALERT ETH Up 91 (ask 0.92)" in lines and "CLOCK 90s: Entry open" in lines
+    assert "ALERT ETH Up 91 (ask 0.92)" in lines and "CLOCK 120s: Risk window" in lines
 
 
 async def test_exactly_one_timestamped_console_line_per_alert(cfg) -> None:
@@ -407,18 +407,21 @@ import tempfile  # noqa: E402
 ASSETS = ["BTC", "ETH", "SOL", "XRP"]
 
 
-async def test_prerenders_all_28_phrases_with_exact_arguments(cfg) -> None:
+async def test_prerenders_all_29_phrases_with_exact_arguments(cfg) -> None:
     n, spawn = notifier(cfg)
-    assert await n.prepare(ASSETS) == 28                         # 4 coins x 2 sides x 3 levels + 4 clock
+    assert await n.prepare(ASSETS) == 29                         # 4 coins x 2 sides x 3 levels + 5 clock
     folder = n.render_dir
     renders = spawn.renders()
-    assert len(renders) == 28
+    assert len(renders) == 29
     by_file = {Path(a[4]).name: a for a in renders}
     assert by_file["sol_up_88.aiff"] == (SAY, "-r", "260", "-o", str(folder / "sol_up_88.aiff"), "sol up 88")
     assert by_file["btc_down_91.aiff"][-1] == "B T C down 91"
     assert by_file["xrp_up_96.aiff"][-1] == "X R P up 96"
     assert by_file["eth_down_88.aiff"][-1] == "eth down 88"
     assert by_file["clock_0.aiff"][-1] == "New window"
+    assert by_file["clock_120.aiff"][-1] == "Risk window"
+    assert by_file["clock_160.aiff"][-1] == "Safe window"
+    assert "clock_90.aiff" not in by_file                       # the old "Entry open" is gone
     assert by_file["clock_240.aiff"][-1] == "Stop. Averaging minute."
     assert {a[2] for a in renders} == {"260"}                     # every phrase at the configured rate
     assert sorted(p.name for p in folder.iterdir()) == sorted(by_file)
@@ -498,12 +501,12 @@ async def test_failed_render_falls_back_to_live_say(cfg, render, render_code) ->
     n, spawn = notifier(cfg, render=render, render_code=render_code)
     assert await n.prepare(ASSETS) == 0
     n.level_alert(LevelEvent("SOL", "Up", Decimal("0.88"), Decimal("0.89"), "Tink", 0))
-    n.clock_alert(ClockEvent(0, 90, "Entry open", 0))
+    n.clock_alert(ClockEvent(0, 160, "Safe window", 0))
     await settle(n)
     heard = spawn.heard()
     assert "Ping" in heard                                        # clock sound: immediate, outside the queue
-    assert [h for h in heard if h != "Ping"] == ["sol up 88", "Tink", "Entry open"]
-    assert spawn.argvs(SAY)[-2:] == [(SAY, "-r", "260", "sol up 88"), (SAY, "-r", "260", "Entry open")]
+    assert [h for h in heard if h != "Ping"] == ["sol up 88", "Tink", "Safe window"]
+    assert spawn.argvs(SAY)[-2:] == [(SAY, "-r", "260", "sol up 88"), (SAY, "-r", "260", "Safe window")]
 
 
 async def test_alert_before_prepare_finishes_uses_live_say(cfg) -> None:
@@ -534,7 +537,7 @@ async def test_start_prepare_runs_in_the_background_and_close_cancels_it(cfg) ->
     n, spawn = notifier(cfg)
     n.start_prepare(ASSETS)
     await asyncio.sleep(0.05)
-    assert len(n.rendered) == 28
+    assert len(n.rendered) == 29
     folder = n.render_dir
     await n.close()
     assert not folder.exists()

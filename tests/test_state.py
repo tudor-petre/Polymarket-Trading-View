@@ -139,7 +139,7 @@ def test_clock_offset_shown_only_when_measurable(cfg, window, offset, show, skew
 def test_window_and_phases(cfg, window) -> None:
     s = snap(cfg, [coin(window)])
     assert s["window"] == {"open_ms": W, "close_ms": W + 300_000}
-    assert s["phases"] == {"entry_s": 90, "last_call_s": 210, "averaging_s": 240, "window_s": 300}
+    assert s["phases"] == {"risk_s": 120, "safe_s": 160, "last_call_s": 210, "averaging_s": 240, "window_s": 300}
     assert s["feeds"] == {"book": "connected", "spot": {"coinbase": True, "kraken": False}}
 
 
@@ -201,12 +201,12 @@ def test_sides_carry_cents(cfg, window) -> None:
 
 
 def test_alert_entries_are_structured(cfg, window) -> None:
-    clock_line = AlertLine(NOW - 1000, "clock", "Entry open", W, at_s=90)
+    clock_line = AlertLine(NOW - 1000, "clock", "Risk window", W, at_s=120)
     s = snap(cfg, [coin(window)], alerts=[clock_line, price_line()])
     assert s["alerts"] == [
         {"t_ms": NOW, "kind": "price", "text": "SOL Up 91 (ask 0.92)", "window_open_ms": W, "coin": "SOL",
          "side": "Up", "level": "0.91", "label": "91", "ask": "0.92", "ask_c": "92"},
-        {"t_ms": NOW - 1000, "kind": "clock", "text": "Entry open", "window_open_ms": W, "at_s": 90},
+        {"t_ms": NOW - 1000, "kind": "clock", "text": "Risk window", "window_open_ms": W, "at_s": 120},
     ]
 
 

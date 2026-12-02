@@ -9,7 +9,7 @@
 (() => {
   const WINDOW_MS = 300000;
   const PAGE_STALE_MS = 3000;            // no snapshot for this long: everything is shown as frozen
-  const DEFAULT_PHASES = { entry_s: 90, last_call_s: 210, averaging_s: 240, window_s: 300 };
+  const DEFAULT_PHASES = { risk_s: 120, safe_s: 160, last_call_s: 210, averaging_s: 240, window_s: 300 };
   const COIN_STATUS = {
     ok: "",
     stale: "Stale",
@@ -86,10 +86,11 @@
 
   // phase at `sec` seconds into the window: [class, label, next label, seconds until next]
   function phaseOf(sec, p) {
-    if (sec >= p.averaging_s) return ["avg", "Locked · averaging minute", "new window", p.window_s - sec];
+    if (sec >= p.averaging_s) return ["avg", "Locked", "new window", p.window_s - sec];
     if (sec >= p.last_call_s) return ["lastcall", "Last call", "locked", p.averaging_s - sec];
-    if (sec >= p.entry_s) return ["entry", "Entry open", "last call", p.last_call_s - sec];
-    return ["wait", "Wait", "entry", p.entry_s - sec];
+    if (sec >= p.safe_s) return ["safe", "Safe window", "last call", p.last_call_s - sec];
+    if (sec >= p.risk_s) return ["risk", "Risk window", "safe window", p.safe_s - sec];
+    return ["wait", "Wait", "risk window", p.risk_s - sec];
   }
 
   // ------------------------------------------------------------ clock (10 Hz)
@@ -125,8 +126,9 @@
       $(id).style.left = `${(from / p.window_s) * 100}%`;
       $(id).style.width = `${((to - from) / p.window_s) * 100}%`;
     };
-    seg("seg-wait", 0, p.entry_s);
-    seg("seg-entry", p.entry_s, p.last_call_s);
+    seg("seg-wait", 0, p.risk_s);
+    seg("seg-risk", p.risk_s, p.safe_s);
+    seg("seg-safe", p.safe_s, p.last_call_s);
     seg("seg-last", p.last_call_s, p.averaging_s);
     seg("seg-locked", p.averaging_s, p.window_s);
   }

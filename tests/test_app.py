@@ -296,13 +296,13 @@ def ready_app(cfg):
 def test_tick_fires_level_and_clock_alerts_and_logs_them(cfg) -> None:
     app = ready_app(cfg)
     slug = f"btc-{W}"
-    for t, ask in [(W + 80_000, "0.89"), (W + 85_000, "0.90"), (W + 91_000, "0.92")]:
+    for t, ask in [(W + 110_000, "0.89"), (W + 115_000, "0.90"), (W + 121_000, "0.92")]:
         app.books.fresh[slug] = _top(slug, "0.88", ask, t)
         app.books.books[slug] = app.books.fresh[slug]
         app.tick(t)
     assert app.notifier.levels == ["BTC Up 91"]                # 0.89 was the silent baseline
-    assert app.notifier.clocks == ["Entry open"]               # 90 s crossed between 85 s and 91 s
-    assert [a["text"] for a in app.snapshot_data["alerts"]] == ["Entry open", "BTC Up 91 (ask 0.92)"]
+    assert app.notifier.clocks == ["Risk window"]              # 120 s crossed between 115 s and 121 s
+    assert [a["text"] for a in app.snapshot_data["alerts"]] == ["Risk window", "BTC Up 91 (ask 0.92)"]
     c = app.snapshot_data["coins"][0]
     assert c["status"] == "ok" and c["up"]["ask"] == "0.92" and c["down"]["ask"] == "0.12"
 
@@ -593,13 +593,13 @@ def test_latest_alert_is_set_by_announced_alerts_with_full_fields(cfg) -> None:
 def test_clock_alerts_never_replace_the_latest_price_alert(cfg) -> None:
     app = ready_app(cfg)
     slug = f"btc-{W}"
-    app.on_book(_top(slug, "0.80", "0.85", W + 80_000))
-    app.on_book(_top(slug, "0.80", "0.89", W + 85_000))
-    app.tick(W + 85_000)
-    app.tick(W + 91_000)                                         # "Entry open" fires
+    app.on_book(_top(slug, "0.80", "0.85", W + 110_000))
+    app.on_book(_top(slug, "0.80", "0.89", W + 115_000))
+    app.tick(W + 115_000)
+    app.tick(W + 121_000)                                        # "Risk window" fires
     s = app.snapshot_data
-    assert app.notifier.clocks == ["Entry open"]
-    assert s["alerts"][0]["kind"] == "clock" and s["alerts"][0]["at_s"] == 90
+    assert app.notifier.clocks == ["Risk window"]
+    assert s["alerts"][0]["kind"] == "clock" and s["alerts"][0]["at_s"] == 120
     assert s["latest_price_alert"]["text"] == "BTC Up 88 (ask 0.89)"
 
 
