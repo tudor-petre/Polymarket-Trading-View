@@ -39,6 +39,8 @@ PTB_GIVE_UP_MAX_S = 60.0           # ... and give up after 60 s
 MAX_PUSH_HZ = 5                    # CLAUDE.md: page updates throttled to about 5 per second
 MAX_MESSAGE_LEN = 60               # spoken / notified clock text
 _SOUND_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")   # a built-in sound NAME, never a path
+# strategy.go_sound may also name a local file directly inside sounds/ (checked again at startup)
+_SOUND_FILE = re.compile(r"^sounds/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:mp3|wav|aiff|aif|m4a|caf)$")
 
 
 class ConfigError(ValueError):
@@ -174,7 +176,8 @@ class StrategyConfig:
     min_sigma_history_s: int           # fewer 1 s returns than this: NO DATA
     trend_lookback_s: int              # trend: z now vs z this many seconds ago
     stake_usd: Decimal                 # display text only
-    go_sound: str                      # built-in sound after the GO phrase
+    go_sound: str                      # built-in sound name, or "sounds/<file>" (resolved at startup)
+    go_sound_gap_ms: int               # sound starts this long after the GO phrase's speech ends
     alert_fading: bool                 # also announce "fading" (off by default)
 
 
@@ -299,6 +302,14 @@ def _sound(value: Any, where: str) -> str:
     if not isinstance(value, str) or not _SOUND_NAME.match(value):
         raise ConfigError(f"{where}: expected a sound name like 'Glass' (letters and digits only), got {value!r}")
     return value
+
+
+def _go_sound(value: Any, where: str) -> str:
+    """A built-in sound name, or "sounds/<file>.<audio ext>" (no other folder, no "..")."""
+    if isinstance(value, str) and (_SOUND_NAME.match(value) or (_SOUND_FILE.match(value) and ".." not in value)):
+        return value
+    raise ConfigError(f"{where}: expected a sound name like 'Submarine' or a file like 'sounds/go.mp3' "
+                      f"(directly inside sounds/, audio extension), got {value!r}")
 
 
 def _message(value: Any, where: str) -> str:
@@ -542,7 +553,7 @@ def _parse_risk(raw: Any, window_s: int) -> RiskConfig:
 
 STRATEGY_KEYS = {"z_go", "z_hold", "z_watch", "ask_min", "ask_max", "avoid_band", "min_seconds_left",
                  "sigma_lookback_s", "min_sigma_history_s", "trend_lookback_s", "stake_usd", "go_sound",
-                 "alert_fading"}
+                 "go_sound_gap_ms", "alert_fading"}
 STAKE_MAX_USD = Decimal(10_000)        # a display label; a huge value is surely a typo
 
 
@@ -564,7 +575,8 @@ def _parse_strategy(raw: Any, window_s: int) -> StrategyConfig:
                                  maximum=2 * window_s),
         trend_lookback_s=_int(s["trend_lookback_s"], "strategy.trend_lookback_s", maximum=window_s - 1),
         stake_usd=_decimal_str(s["stake_usd"], "strategy.stake_usd"),
-        go_sound=_sound(s["go_sound"], "strategy.go_sound"),
+        go_sound=_go_sound(s["go_sound"], "strategy.go_sound"),
+        go_sound_gap_ms=_int(s["go_sound_gap_ms"], "strategy.go_sound_gap_ms", minimum=0, maximum=1000),
         alert_fading=_bool(s["alert_fading"], "strategy.alert_fading"),
     )
     if not cfg.z_watch < cfg.z_hold < cfg.z_go:

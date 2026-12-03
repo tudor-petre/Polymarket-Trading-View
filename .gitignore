@@ -18,3 +18,11 @@ __pycache__/
 .DS_Store
 
 reference/
+
+# local sound files (strategy.go_sound): licence unknown, never committed (the repo is public)
+sounds/*.mp3
+sounds/*.wav
+sounds/*.aif
+sounds/*.aiff
+sounds/*.m4a
+sounds/*.caf

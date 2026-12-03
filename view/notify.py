@@ -19,6 +19,13 @@ Price-level alerts are built to be HEARD as fast as possible (CLAUDE.md "Alerts"
   are never dropped.
 - GO alerts (strategy indicator): "B T C go up", then the GO sound (``strategy.go_sound``);
   with voice off the sound plays at once. Optional fading alerts: "sol fading up", no sound.
+- GO sound: a built-in name, or a LOCAL file directly inside the repo's sounds/ folder (not
+  in git). At startup it must exist, be non-empty, not be a symlink, and resolve inside
+  sounds/ (itself not a symlink); otherwise a warning and the fallback, Submarine.
+- GO gap: GO phrases are rendered as WAV and their speech end measured (stdlib ``wave``).
+  The GO sound then starts ``go_sound_gap_ms`` after the speech ends, timed from the
+  phrase's own start, instead of after the phrase's afplay exits (which adds the file's
+  trailing silence and afplay's ~1 s overhead). Level and clock timing is unchanged.
 - The console line and the notification are immediate (outside the queue) and keep the
   full text with the actual ask, e.g. "ALERT SOL Up 88 (ask 0.89)".
 
@@ -34,10 +41,13 @@ Safety rules, unchanged:
 
 from __future__ import annotations
 
+import array
 import asyncio
 import logging
 import shutil
+import sys
 import tempfile
+import wave
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -61,6 +71,10 @@ MAX_TEXT = 200
 RENDER_CONCURRENCY = 4
 TEMP_PREFIX = "pm5m-view-"
 FORBIDDEN_DIRS = (Path.home() / "Documents", Path.home() / "Downloads")
+REPO_SOUNDS_DIR = Path(__file__).resolve().parents[1] / "sounds"
+FALLBACK_GO_SOUND = "Submarine"
+SILENCE_THRESHOLD = 100                    # 16-bit sample level (~ -50 dBFS): quieter is silence
+WAV_RENDER = ("--file-format=WAVE", "--data-format=LEI16")   # GO phrases: readable with stdlib wave
 
 Spawn = Callable[..., Awaitable[Any]]      # same shape as asyncio.create_subprocess_exec
 
@@ -76,6 +90,51 @@ def sound_path(name: str) -> str:
     if not name.isalnum():
         raise ValueError(f"bad sound name {name!r}")
     return f"{SOUNDS_DIR}/{name}.aiff"
+
+
+def resolve_go_sound(value: str | None, sounds_dir: Path = REPO_SOUNDS_DIR) -> str | None:
+    """A built-in name stays a name. "sounds/<file>" becomes the file's absolute path if it is
+    safe to play; otherwise a warning and the fallback (Submarine)."""
+    if value is None or "/" not in value:
+        return value
+    name = value.split("/", 1)[1]
+    path = sounds_dir / name
+    why = None
+    if "/" in name or name in ("", ".", ".."):
+        why = "not directly inside sounds/"
+    elif sounds_dir.is_symlink():
+        why = "sounds/ is a symlink"
+    elif path.is_symlink():
+        why = "the file is a symlink"
+    elif not path.is_file():
+        why = "missing"
+    elif path.stat().st_size == 0:
+        why = "empty"
+    elif path.resolve().parent != sounds_dir.resolve():
+        why = "resolves outside sounds/"
+    if why is not None:
+        log.warning("go sound %s not usable (%s): using %s", value, why, FALLBACK_GO_SOUND)
+        return FALLBACK_GO_SOUND
+    return str(path.resolve())
+
+
+def speech_end_ms(path: Path) -> int | None:
+    """Where the speech in a 16-bit WAV ends: the last sample louder than SILENCE_THRESHOLD,
+    in ms from the start. None if the file can't be read or is silent."""
+    try:
+        with wave.open(str(path), "rb") as w:
+            if w.getsampwidth() != 2:
+                return None
+            channels, rate = w.getnchannels(), w.getframerate()
+            samples = array.array("h", w.readframes(w.getnframes()))
+    except (OSError, EOFError, wave.Error):
+        return None
+    if sys.byteorder == "big":
+        samples.byteswap()                         # WAV data is little-endian
+    for i in range(len(samples) - 1, -1, -1):
+        if abs(samples[i]) > SILENCE_THRESHOLD:
+            return (i // channels + 1) * 1000 // rate
+    return None
 
 
 def is_forbidden_location(path: Path) -> bool:
@@ -94,10 +153,13 @@ class Spoken:
 
 class Notifier:
     def __init__(self, cfg: AlertsConfig, *, voice: bool | None = None, spawn: Spawn | None = None,
-                 go_sound: str | None = None, fading: bool = False) -> None:
+                 go_sound: str | None = None, fading: bool = False, go_sound_gap_ms: int = 0,
+                 sounds_dir: Path = REPO_SOUNDS_DIR) -> None:
         o = cfg.outputs
         self.cfg = cfg
-        self.go_sound = go_sound                        # strategy.go_sound (None: GO is spoken only)
+        self.go_sound = resolve_go_sound(go_sound, sounds_dir)   # a name, a checked absolute path, or None
+        self.go_gap_ms = go_sound_gap_ms
+        self.speech_end_ms: dict[str, int] = {}         # GO phrase key -> where its speech ends
         self.fading = fading                            # strategy.alert_fading: render its phrases too
         self.rate = str(cfg.voice.rate)
         self.sound_on = o.sound
@@ -163,9 +225,13 @@ class Notifier:
 
     # ------------------------------------------------------------------ outputs
 
+    def _sound_arg(self, name: str) -> str:
+        """afplay's argument: the checked GO sound file as is, otherwise a built-in name."""
+        return name if name == self.go_sound and name.startswith("/") else sound_path(name)
+
     def play(self, name: str) -> None:
         if self.sound_on:
-            self._fire_and_forget(AFPLAY, sound_path(name))
+            self._fire_and_forget(AFPLAY, self._sound_arg(name))
 
     def notify(self, title: str, body: str) -> None:
         if self.notify_on:
@@ -244,11 +310,16 @@ class Notifier:
         gate = asyncio.Semaphore(RENDER_CONCURRENCY)
 
         async def render(key: str, text: str) -> None:
-            path = folder / f"{key}.aiff"
+            go = key.startswith("go_")                    # GO phrases: WAV, so their speech end can be read
+            path = folder / f"{key}.{'wav' if go else 'aiff'}"
             async with gate:
-                code = await self._run(SAY, "-r", self.rate, "-o", str(path), text, report=False)
+                code = await self._run(SAY, "-r", self.rate, "-o", str(path), *(WAV_RENDER if go else ()), text,
+                                       report=False)
             if code == 0 and path.is_file() and path.stat().st_size > 0:
                 self.rendered[key] = path
+                end = speech_end_ms(path) if go else None
+                if end is not None:
+                    self.speech_end_ms[key] = end
 
         await asyncio.gather(*(render(k, t) for k, t in wanted.items()))
         n = len(self.rendered)
@@ -287,11 +358,28 @@ class Notifier:
             item = self.queue.popleft()
             self._speaking = True
             try:
-                await self._speak(item)                    # one at a time: wait until it has finished
-                if item.sound and self.sound_on:
-                    await self._run(AFPLAY, sound_path(item.sound))   # then the level sound
+                path = self.ready_file(item.key)
+                end = self.speech_end_ms.get(item.key) if item.kind == GO and path is not None else None
+                if end is not None and item.sound and self.sound_on:
+                    await self._speak_go_with_gap(path, end, item.sound)
+                else:
+                    await self._speak(item)                # one at a time: wait until it has finished
+                    if item.sound and self.sound_on:
+                        await self._run(AFPLAY, self._sound_arg(item.sound))   # then the level sound
             finally:
                 self._speaking = False
+
+    async def _speak_go_with_gap(self, path: Path, speech_end: int, sound: str) -> None:
+        """GO only: start the sound go_gap_ms after the phrase's speech ends (timed from the
+        phrase's own start, so afplay's start-up delay cancels out), then wait for both."""
+        phrase = asyncio.create_task(self._run(AFPLAY, str(path)))
+        try:
+            await asyncio.sleep((speech_end + self.go_gap_ms) / 1000)
+            await self._run(AFPLAY, self._sound_arg(sound))
+            await phrase
+        finally:
+            if not phrase.done():
+                phrase.cancel()
 
     def _fire_and_forget(self, *argv: str) -> None:
         task = asyncio.create_task(self._run(*argv))

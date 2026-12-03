@@ -414,7 +414,10 @@ async def test_prerenders_all_37_phrases_with_exact_arguments(cfg) -> None:
     renders = spawn.renders()
     assert len(renders) == 37
     by_file_go = {Path(a[4]).name: a[-1] for a in renders}
-    assert by_file_go["go_btc_up.aiff"] == "B T C go up" and by_file_go["go_sol_down.aiff"] == "sol go down"
+    assert by_file_go["go_btc_up.wav"] == "B T C go up" and by_file_go["go_sol_down.wav"] == "sol go down"
+    go_argv = next(a for a in renders if a[4].endswith("go_btc_up.wav"))
+    assert go_argv == (SAY, "-r", "260", "-o", str(folder / "go_btc_up.wav"), "--file-format=WAVE",
+                       "--data-format=LEI16", "B T C go up")          # GO only: WAV, so its speech end is readable
     assert not [f for f in by_file_go if f.startswith("fading_")]   # fading is off by default
     by_file = {Path(a[4]).name: a for a in renders}
     assert by_file["sol_up_88.aiff"] == (SAY, "-r", "260", "-o", str(folder / "sol_up_88.aiff"), "sol up 88")
@@ -568,7 +571,7 @@ async def test_go_alert_plays_the_rendered_phrase_then_the_go_sound(cfg) -> None
     n.go_alert(go_ev())
     await settle(n)
     played = [a[1] for a in spawn.argvs(AFPLAY)]
-    assert played[0].endswith("/go_btc_up.aiff") and played[1] == sound_path("Submarine")
+    assert played[0].endswith("/go_btc_up.wav") and played[1] == sound_path("Submarine")
     notes = [a[-2:] for a in spawn.argvs(OSASCRIPT)]
     assert notes == [("z 3.1 · ask 0.91", "BTC Up GO")]           # body, title as argv items
 
@@ -659,3 +662,134 @@ async def test_go_never_drops_a_clock_message(cfg) -> None:
     assert [m.text for m in n.dropped] == ["B T C go up"]
     await release_all(spawn)
     await settle(n)
+
+
+
+# ------------------------------------------------------- local GO sound and the gap
+
+import array as _array  # noqa: E402
+import wave as _wave  # noqa: E402
+
+from view.notify import FALLBACK_GO_SOUND, resolve_go_sound, speech_end_ms  # noqa: E402
+
+
+def _sounds(tmp_path: Path, name: str = "go.mp3", data: bytes = b"ID3-fake") -> Path:
+    d = tmp_path / "sounds"
+    d.mkdir(exist_ok=True)
+    if name:
+        (d / name).write_bytes(data)
+    return d
+
+
+def test_resolve_go_sound_good_file_and_builtin_name(tmp_path) -> None:
+    d = _sounds(tmp_path)
+    assert resolve_go_sound("sounds/go.mp3", d) == str((d / "go.mp3").resolve())
+    assert resolve_go_sound("Submarine", d) == "Submarine" and resolve_go_sound(None, d) is None
+
+
+@pytest.mark.parametrize("case", ["missing", "empty", "file_symlink", "dir_symlink", "outside", "subfolder"])
+def test_resolve_go_sound_falls_back_with_a_warning(tmp_path, caplog, case: str) -> None:
+    d = _sounds(tmp_path, name="" if case in ("missing", "dir_symlink") else "go.mp3",
+                data=b"" if case == "empty" else b"ID3-fake")
+    value = "sounds/go.mp3"
+    if case == "file_symlink":
+        (tmp_path / "real.mp3").write_bytes(b"ID3-fake")
+        (d / "go.mp3").unlink()
+        (d / "go.mp3").symlink_to(tmp_path / "real.mp3")
+    elif case == "dir_symlink":
+        real = tmp_path / "real_sounds"
+        real.mkdir()
+        (real / "go.mp3").write_bytes(b"ID3-fake")
+        d.rmdir()
+        d.symlink_to(real)
+    elif case == "outside":
+        value = "sounds/../real.mp3"
+        (tmp_path / "real.mp3").write_bytes(b"ID3-fake")
+    elif case == "subfolder":
+        value = "sounds/sub/go.mp3"
+    with caplog.at_level(logging.WARNING, logger="view.alerts"):
+        assert resolve_go_sound(value, d) == FALLBACK_GO_SOUND
+    assert "not usable" in caplog.text and "using Submarine" in caplog.text
+
+
+async def test_notifier_plays_the_checked_file_path_for_go(cfg, tmp_path) -> None:
+    d = _sounds(tmp_path)
+    n, spawn = notifier(cfg, voice=False, go_sound="sounds/go.mp3", sounds_dir=d)
+    n.go_alert(go_ev())
+    n.level_alert(eth_up_91())                                    # level sounds stay built-in names
+    await settle(n)
+    assert [a[1] for a in spawn.argvs(AFPLAY)] == [str((d / "go.mp3").resolve()), sound_path("Glass")]
+
+
+def _wav(path: Path, tone_ms: int, silence_ms: int, rate: int = 22050) -> Path:
+    tone = [8000 if (i // 20) % 2 else -8000 for i in range(rate * tone_ms // 1000)]
+    data = _array.array("h", tone + [0] * (rate * silence_ms // 1000))
+    with _wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(data.tobytes())
+    return path
+
+
+def test_speech_end_is_where_the_sound_stops(tmp_path) -> None:
+    assert abs(speech_end_ms(_wav(tmp_path / "a.wav", 200, 300)) - 200) <= 2
+    assert speech_end_ms(_wav(tmp_path / "s.wav", 0, 300)) is None       # all silence
+    (tmp_path / "bad.wav").write_bytes(b"FORM-fake-aiff")
+    assert speech_end_ms(tmp_path / "bad.wav") is None and speech_end_ms(tmp_path / "missing.wav") is None
+
+
+async def test_go_sound_starts_gap_ms_after_the_speech_while_the_phrase_still_plays(cfg, tmp_path) -> None:
+    n, spawn = notifier(cfg, hold_say=True, go_sound="Submarine", go_sound_gap_ms=50)
+    await n.prepare(ASSETS)
+    n.speech_end_ms["go_btc_up"] = 100                           # speech ends 100 ms into the phrase file
+    loop = asyncio.get_running_loop()
+    times: dict[str, float] = {}
+    real = spawn.__call__
+
+    async def timed(*argv, **kw):
+        times.setdefault(Path(argv[1]).stem if argv[0] == AFPLAY else argv[0], loop.time())
+        return await real(*argv, **kw)
+
+    n._spawn = timed
+    n.go_alert(go_ev())
+    for _ in range(40):                                          # the phrase is held "playing" throughout
+        await asyncio.sleep(0.01)
+        if "Submarine" in times:
+            break
+    gap = times["Submarine"] - times["go_btc_up"]
+    assert 0.14 <= gap <= 0.25                                   # 100 ms speech + 50 ms gap, not after the file ends
+    assert not all(g.is_set() for g in spawn.gates)              # the phrase had not finished
+    await release_all(spawn)
+    await settle(n)
+
+
+async def test_go_without_a_measured_speech_end_stays_sequential(cfg) -> None:
+    n, spawn = notifier(cfg, hold_say=True, go_sound="Submarine", go_sound_gap_ms=50)
+    n.go_alert(go_ev())                                          # not rendered: live say
+    await asyncio.sleep(0.3)
+    assert spawn.argvs(AFPLAY) == []                             # the sound waits for the phrase to end
+    await release_all(spawn)
+    await settle(n)
+    assert spawn.heard() == ["B T C go up", "Submarine"]
+
+
+async def test_level_sound_never_starts_before_its_phrase_ends(cfg) -> None:
+    n, spawn = notifier(cfg, hold_say=True, go_sound_gap_ms=0)
+    await n.prepare(ASSETS)
+    n.speech_end_ms["eth_up_91"] = 10                            # even if one were known, levels ignore it
+    n.level_alert(eth_up_91())
+    await asyncio.sleep(0.2)
+    assert [Path(a[1]).stem for a in spawn.argvs(AFPLAY)] == ["eth_up_91"]   # Glass not started yet
+    await release_all(spawn)
+    await settle(n)
+    assert [Path(a[1]).stem for a in spawn.argvs(AFPLAY)] == ["eth_up_91", "Glass"]
+
+
+def test_aifc_is_never_used() -> None:
+    import view.notify as mod
+
+    tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
+               {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert "aifc" not in imported and "wave" in imported

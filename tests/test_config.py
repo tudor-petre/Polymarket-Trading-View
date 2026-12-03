@@ -365,9 +365,35 @@ def test_strategy_is_validated(raw: dict, change: dict, match: str) -> None:
 
 
 def test_go_alert_settings(cfg, raw: dict) -> None:
-    assert (cfg.strategy.go_sound, cfg.strategy.alert_fading) == ("Submarine", False)
+    assert (cfg.strategy.go_sound, cfg.strategy.alert_fading) == ("sounds/reload-gun-sound_CpHCnmK.mp3", False)
+    assert cfg.strategy.go_sound_gap_ms == 490
     for change, match in (({"go_sound": "../evil"}, "sound name"), ({"alert_fading": "yes"}, "true or false")):
         bad = __import__("copy").deepcopy(raw)
         bad["strategy"].update(change)
         with pytest.raises(ConfigError, match=match):
             parse_config(bad)
+
+
+
+@pytest.mark.parametrize("value", ["Submarine", "sounds/a_b-1.mp3", "sounds/go.WAV".lower(), "sounds/x.aiff"])
+def test_go_sound_accepts_a_name_or_a_file_in_sounds(raw: dict, value: str) -> None:
+    raw["strategy"]["go_sound"] = value
+    assert parse_config(raw).strategy.go_sound == value
+
+
+@pytest.mark.parametrize("value", ["../x.mp3", "/abs/x.mp3", "sounds/../x.mp3", "sounds/sub/x.mp3", "sounds/x.exe",
+                                   "sounds/.mp3", "sounds/x..mp3", "other/x.mp3", 5, None])
+def test_go_sound_rejects_anything_else(raw: dict, value) -> None:
+    raw["strategy"]["go_sound"] = value
+    with pytest.raises(ConfigError, match="go_sound"):
+        parse_config(raw)
+
+
+@pytest.mark.parametrize(("gap", "ok"), [(0, True), (1000, True), (-1, False), (1001, False), (2.5, False)])
+def test_go_sound_gap_bounds(raw: dict, gap, ok: bool) -> None:
+    raw["strategy"]["go_sound_gap_ms"] = gap
+    if ok:
+        assert parse_config(raw).strategy.go_sound_gap_ms == gap
+    else:
+        with pytest.raises(ConfigError, match="go_sound_gap_ms"):
+            parse_config(raw)

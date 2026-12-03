@@ -95,7 +95,8 @@ strategy:                     # strategy indicator (display + alerts only; never
   min_sigma_history_s: 120    # fewer 1 s returns than this: NO DATA
   trend_lookback_s: 10        # trend arrow: z now vs z this many seconds ago
   stake_usd: "5"              # DISPLAY TEXT ONLY ("Stake $5 flat"); never used to size anything
-  go_sound: Submarine         # played after the spoken "btc go up" (or at once with voice off)
+  go_sound: sounds/reload-gun-sound_CpHCnmK.mp3   # a built-in name (Submarine) or a LOCAL file in sounds/ (not in git; missing -> Submarine)
+  go_sound_gap_ms: 490        # sound starts this long after the GO phrase's speech ends (+ the file's own lead-in)
   alert_fading: false         # true: also say "btc fading up" when a GO side's z drops below z_hold
 
 phases:                       # seconds into the window: wait < risk < safe < last call < locked

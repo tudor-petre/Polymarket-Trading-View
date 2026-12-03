@@ -14,6 +14,7 @@ from view.__main__ import parse_args, run_test_alerts
 from view.notify import AFPLAY, OSASCRIPT, SAY
 
 REPO = Path(__file__).resolve().parents[1]
+NO_SOUNDS = REPO / "tests" / "no-such-sounds-dir"         # the local GO sound file is absent: Submarine fallback
 NETWORK_MODULES = ("view.exchange", "view.feeds", "view.bookfeed", "view.markets", "view.credentials",
                    "polymarket_us", "websockets", "httpx")
 
@@ -24,7 +25,7 @@ async def test_test_alerts_plays_the_live_sequence(cfg) -> None:
     3. each clock alert (clock sound, then its message from its file); 4. every GO phrase
     (each coin Up then Down, from its file, THEN the GO sound)."""
     spawn = FakeSpawn()
-    assert await run_test_alerts(cfg, voice=True, spawn=spawn, pause_s=0) == 0
+    assert await run_test_alerts(cfg, voice=True, spawn=spawn, pause_s=0, sounds_dir=NO_SOUNDS) == 0
     assert len(spawn.renders()) == 37 and {r[2] for r in spawn.renders()} == {"260"}
     assert spawn.heard() == [
         "btc_up_88", "Tink",                                     # "B T C up 88", then its sound
@@ -39,13 +40,13 @@ async def test_test_alerts_plays_the_live_sequence(cfg) -> None:
     assert notes[:3] == [("ask 0.89", "BTC Up 88"), ("ask 0.92", "ETH Down 91"), ("ask 0.97", "SOL Up 96")]
     assert notes[-1] == ("z 3.1 · ask 0.91", "XRP Down GO")
     assert len(notes) == 3 + 5 + 8
-    renders_dir = {Path(r[4]).parent for r in spawn.renders()}
+    renders_dir = {Path(r[4]).parent for r in spawn.renders()}       # r[4] is the -o path for AIFF and WAV
     assert len(renders_dir) == 1 and not next(iter(renders_dir)).exists()    # temp folder deleted at the end
 
 
 async def test_test_alerts_without_voice(cfg) -> None:
     spawn = FakeSpawn()
-    await run_test_alerts(cfg, voice=False, spawn=spawn, pause_s=0)
+    await run_test_alerts(cfg, voice=False, spawn=spawn, pause_s=0, sounds_dir=NO_SOUNDS)
     assert spawn.argvs(SAY) == []                                # no rendering, no speech
     assert spawn.heard() == ["Tink", "Glass", "Hero", "Ping", "Ping", "Ping", "Ping", "Ping"] + ["Submarine"] * 8
     assert len(spawn.argvs(OSASCRIPT)) == 3 + 5 + 8
@@ -111,3 +112,14 @@ async def test_test_alerts_plays_fading_phrases_only_when_enabled(cfg) -> None:
     heard = spawn.heard()
     assert heard[-8:] == ["fading_btc_up", "fading_btc_down", "fading_eth_up", "fading_eth_down",
                           "fading_sol_up", "fading_sol_down", "fading_xrp_up", "fading_xrp_down"]   # no sound after fading
+
+
+
+async def test_test_alerts_plays_the_local_go_sound_file(cfg, tmp_path) -> None:
+    sounds = tmp_path / "sounds"
+    sounds.mkdir()
+    (sounds / "reload-gun-sound_CpHCnmK.mp3").write_bytes(b"ID3-fake")
+    spawn = FakeSpawn()
+    await run_test_alerts(cfg, voice=False, spawn=spawn, pause_s=0, sounds_dir=sounds)
+    gos = [a for a in spawn.argvs(AFPLAY) if a[1].endswith(".mp3")]
+    assert len(gos) == 8 and {a[1] for a in gos} == {str((sounds / "reload-gun-sound_CpHCnmK.mp3").resolve())}

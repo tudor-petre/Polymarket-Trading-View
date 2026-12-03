@@ -87,7 +87,9 @@ requirements.txt   # pinned
 **GO alerts** (strategy indicator, `view/alerts.py` `update_go`, checked on each tick):
 - Fire when a coin's strategy state changes to GO, at most once per (window, coin, side); a GO that drops and returns in the same window is silent.
 - Silent baseline like the levels: the first non-NO-DATA assessment after start or after a markets-WebSocket reconnect counts a GO as fired, silently. NO DATA is a gap. A new window resets the fired set but is not a baseline.
-- Spoken "[coin] go [up/down]" ("B T C go up"), then `strategy.go_sound` (Submarine); with voice off the sound plays at once. Console "GO BTC Up (z 3.1, ask 0.91)"; notification "BTC Up GO" / "z 3.1 · ask 0.91".
+- Spoken "[coin] go [up/down]" ("B T C go up"), then `strategy.go_sound`; with voice off the sound plays at once.
+- `strategy.go_sound` is a built-in name or a **local file in `sounds/`** (now `sounds/reload-gun-sound_CpHCnmK.mp3`). Audio files in `sounds/` are gitignored and must **never be committed** (the repo is public, the licence is unknown): copy the file in by hand on a new machine. At startup the file must exist, be non-empty, not be a symlink and resolve inside `sounds/` (itself not a symlink); otherwise a warning and the fallback Submarine.
+- Gap: GO phrases are pre-rendered as WAV (stdlib `wave`, never `aifc`) and their speech end is measured; the GO sound starts `strategy.go_sound_gap_ms` (490) after the speech ends, timed from the phrase's own start. Measured 2026-12-02: phrase trailing silence 149 ms, afplay overhead ~1050 ms, mp3 lead-in 220 ms, so the old gap was ~1.4 s and the new one ~0.7 s. Level and clock timing is unchanged (sound after the phrase ends). Console "GO BTC Up (z 3.1, ask 0.91)"; notification "BTC Up GO" / "z 3.1 · ask 0.91".
 - Optional fading (`strategy.alert_fading`, off by default): the side that was GO on the previous evaluation now has z < z_hold (a leader flip counts); spoken "[coin] fading [up/down]", no sound, level priority, Recent list only.
 - The console line and the notification are immediate and keep the full text with the actual ask: "SOL Up 88 (ask 0.89)".
 

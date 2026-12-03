@@ -47,7 +47,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None = None) -> int:
+async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None = None, sounds_dir=None) -> int:
     """The real alert sequence, as you would hear it live:
     1. pre-render every phrase (coin x side x level, and the clock messages);
     2. one price alert per level, rotating coin and side so each pronunciation is heard
@@ -63,8 +63,9 @@ async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None
 
     pause = TEST_PAUSE_S if pause_s is None else pause_s
     a = cfg.alerts
+    extra = {} if sounds_dir is None else {"sounds_dir": sounds_dir}
     notifier = Notifier(a, voice=voice, spawn=spawn, go_sound=cfg.strategy.go_sound,
-                        fading=cfg.strategy.alert_fading)
+                        fading=cfg.strategy.alert_fading, go_sound_gap_ms=cfg.strategy.go_sound_gap_ms, **extra)
     log.info("test alerts: outputs sound=%s voice=%s notification=%s (nothing connects to the network)",
              notifier.sound_on, notifier.voice_on, notifier.notify_on)
     try:
@@ -135,7 +136,8 @@ async def run_live(cfg, formatter, *, voice: bool) -> int:
     r = cfg.rest
     reader = PolymarketReader(r.min_interval_s, timeout_s=r.timeout_s, normal_max_wait_s=r.normal_max_wait_s,
                               rate_limit_pause_s=r.rate_limit_pause_s, list_repeat_guard_s=r.list_repeat_guard_s)
-    notifier = Notifier(cfg.alerts, voice=voice, go_sound=cfg.strategy.go_sound, fading=cfg.strategy.alert_fading)
+    notifier = Notifier(cfg.alerts, voice=voice, go_sound=cfg.strategy.go_sound, fading=cfg.strategy.alert_fading,
+                        go_sound_gap_ms=cfg.strategy.go_sound_gap_ms)
     notifier.start_prepare(cfg.assets)               # pre-render phrases in the background
     app = App(cfg, reader=reader, notifier=notifier, connector=connector)
     server = PageServer(cfg.server.port, lambda: app.snapshot_data, push_hz=cfg.server.push_hz)
