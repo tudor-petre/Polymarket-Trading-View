@@ -987,3 +987,72 @@ def test_fresh_book_with_no_ask_on_the_leader_logs_no_not_no_data(cfg, tmp_path)
     app.books.fresh[slug] = None                                          # the book goes stale
     _feed_seconds(app, W + 3_000, 1, prices=BTC_UP)
     assert app.snapshot_data["coins"][0]["strategy"]["reason"] == "book stale"
+
+
+# ------------------------------------------------------------------ GO-transition log
+
+
+BTC_DOWN = {"BTC": ("57900.00", "57900.10")}                   # ~53 bps below the price to beat
+
+
+def _logged(cfg, tmp_path):
+    app = _go_app(cfg)
+    app.strategy_log = StrategyLog(tmp_path)
+    return app
+
+
+def test_go_transitions_are_logged_with_the_alert_decision(cfg, tmp_path) -> None:
+    app = _logged(cfg, tmp_path)
+    _book(app, "0.99", W)
+    _feed_seconds(app, W + 1_000, 2, prices=BTC_UP)            # WATCH: the silent baseline
+    _book(app, "0.90", W + 3_000)
+    _feed_seconds(app, W + 3_000, 3, prices=BTC_UP, ticks_per_s=4)   # GO, then held for 11 more ticks
+    gos = app.strategy_log.gos
+    assert len(gos) == 1 and app.notifier.gos == ["BTC Up GO"]
+    g = gos[0]
+    assert (g["ts_ms"], g["coin"], g["side"], g["ask"], g["bid"], g["alerted"]) == \
+        (W + 3_000, "BTC", "Up", "0.90", "0.80", "true")
+    assert g["seconds_left"] == Decimal("297.000") and g["z"] is not None and g["z_blend"] == g["z"]
+    _book(app, "0.99", W + 6_000)
+    _feed_seconds(app, W + 6_000, 1, prices=BTC_UP)            # drops out (ask out of band)
+    _book(app, "0.90", W + 7_000)
+    _feed_seconds(app, W + 7_000, 2, prices=BTC_UP)            # re-fires: logged, but the voice stays silent
+    assert [x["alerted"] for x in app.strategy_log.gos] == ["true", "false"]
+    assert app.notifier.gos == ["BTC Up GO"]
+
+
+def test_a_coin_already_go_at_startup_is_logged_as_not_alerted(cfg, tmp_path) -> None:
+    app = _logged(cfg, tmp_path)
+    _book(app, "0.90", W)
+    _feed_seconds(app, W + 1_000, 3, prices=BTC_UP)
+    assert [(x["side"], x["alerted"]) for x in app.strategy_log.gos] == [("Up", "false")]
+    assert app.notifier.gos == []
+
+
+def test_a_flip_to_the_other_side_logs_and_alerts_once_per_side(cfg, tmp_path) -> None:
+    app = _logged(cfg, tmp_path)
+    slug = f"btc-{W}"
+    _book(app, "0.99", W)
+    _feed_seconds(app, W + 1_000, 254, prices=BTC_UP)          # WATCH baseline, continuous spot history
+    _book(app, "0.90", W + 255_000)
+    _feed_seconds(app, W + 255_000, 10, prices=BTC_UP)         # GO Up (alerted), then held
+    app.books.fresh[slug] = _top(slug, "0.10", "0.12", W + 265_000)   # Down ask 0.90, Down bid 0.88
+    _feed_seconds(app, W + 265_000, 3, prices=BTC_DOWN)        # spot falls below p0: GO Down in the last minute
+    flips = [(x["side"], x["alerted"], x["ask"], x["bid"]) for x in app.strategy_log.gos]
+    assert flips == [("Up", "true", "0.90", "0.80"), ("Down", "true", "0.90", "0.88")]
+    assert app.notifier.gos == ["BTC Up GO", "BTC Down GO"]
+
+
+def test_a_go_in_the_next_window_is_a_new_transition(cfg, tmp_path) -> None:
+    app = _logged(cfg, tmp_path)
+    app.windows["BTC"][W + 300_000] = window_from_market(parse_market(market("BTC", W + 300_000, "58211.20")), cfg)[0]
+    _book(app, "0.99", W)
+    _feed_seconds(app, W + 1_000, 2, prices=BTC_UP)
+    _book(app, "0.90", W + 3_000)
+    _feed_seconds(app, W + 3_000, 2, prices=BTC_UP)            # GO in window W (alerted)
+    _feed_seconds(app, W + 5_000, 296, prices=BTC_UP)          # held to the end (NO under 20 s), continuous
+    nxt = f"btc-{W + 300_000}"
+    app.books.fresh[nxt] = _top(nxt, "0.88", "0.90", W + 301_000)
+    _feed_seconds(app, W + 301_000, 2, prices=BTC_UP)          # GO again, new window
+    rows = [(x["window_start"], x["alerted"]) for x in app.strategy_log.gos]
+    assert rows == [(W, "true"), (W + 300_000, "true")]

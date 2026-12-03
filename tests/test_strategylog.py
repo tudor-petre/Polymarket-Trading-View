@@ -103,3 +103,24 @@ def test_no_floats_in_the_log_module() -> None:
     assert "float" not in {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, float)]
     assert asyncio                                                        # (imported for the async test)
+
+
+def test_go_rows_go_to_their_own_file_with_one_header(tmp_path) -> None:
+    from view.strategylog import GO_COLUMNS
+
+    assert GO_COLUMNS == ("ts_ms", "window_start", "coin", "side", "seconds_left", "z", "z_blend", "ask", "bid",
+                          "alerted")
+    log = StrategyLog(tmp_path)
+    go = {"ts_ms": T, "window_start": T - 1_000, "coin": "XRP", "side": "Down", "seconds_left": D("34.919"),
+          "z": D("2.854127"), "z_blend": D("2.600253"), "ask": "0.9800", "bid": "0.9600", "alerted": "true"}
+    log.add_go(go)
+    batch = log.take()
+    assert len(batch) == 3 and batch[2] == [go] and log.gos == []
+    log.write(batch)
+    log.add_go({**go, "ts_ms": T + 5_000, "alerted": "false"})
+    log.write(log.take())
+    lines = read(tmp_path / "2026-11-20-go.csv")
+    assert lines[0] == list(GO_COLUMNS) and len(lines) == 3
+    assert lines[1] == [str(T), str(T - 1_000), "XRP", "Down", "34.919", "2.854127", "2.600253", "0.9800", "0.9600",
+                        "true"]
+    assert lines[2][-1] == "false"

@@ -40,6 +40,7 @@ from view.exchange import LIVE, ExchangeError, ListRepeatRefused, PolymarketRead
 from view.markets import Anomaly, Window, book_sides, discover, measure_clock_offset, refresh
 from view.numbers import to_decimal
 from view.risk import RiskState, add_sample, assess
+from view.strategy import GO as STATE_GO
 from view.strategy import SpotBuffer, StrategyState, add_spot, evaluate, slot_summary, z_blend, z_text
 from view.strategylog import StrategyLog
 from view.state import (
@@ -100,6 +101,7 @@ class App:
         self.go_states: dict[str, GoState] = {}           # per coin: GO / fading alerts done this window
         self.strategy_log = strategy_log                  # None: no CSV log (tests); run_live turns it on
         self._logged_second: dict[str, int] = {}          # per coin: epoch second of the last CSV row
+        self._prev_go: dict[str, tuple[int, str] | None] = {}   # per coin: (window, side) if GO on the last tick
         self.pending_outcomes: dict[tuple[str, int], tuple[int, str]] = {}   # (coin, window end) -> (start, p0)
         self._log_failed = False
         self.clock_state = ClockState()
@@ -313,10 +315,12 @@ class App:
             self.alert_log.append(line)
             self.latest_price = line
 
-    def _log_strategy(self, now: int, cur: dict, fresh: dict, spots: dict, strategies: dict) -> None:
-        """One CSV row per coin per second (coins with a current window), and outcome rows.
-        Only appends to the log's in-memory buffer: no I/O on the tick."""
+    def _log_strategy(self, now: int, cur: dict, fresh: dict, spots: dict, strategies: dict,
+                      go_alerted: dict[str, set[str]] | None = None) -> None:
+        """One CSV row per coin per second (coins with a current window), outcome rows, and a
+        GO-transition row at the tick it happens. Only appends to the log's in-memory buffer."""
         sl, second = self.strategy_log, now // 1000
+        go_alerted = go_alerted or {}
         # Outcomes: window N's end value = the price to beat of the window starting EXACTLY at
         # N's end (same averaging minute). Stale entries are dropped first; a gap means no row.
         open_now = floor_window(now)
@@ -333,11 +337,8 @@ class App:
                                 "settlement_price": nxt.price_to_beat, "outcome": "Up" if up else "Down",
                                 "source": "next_p0"})
                 del self.pending_outcomes[(asset, end_ms)]
-        # Rows: the first tick of each new second, per coin.
+        # Per coin: a GO-transition row (any tick), then the 1 s row (first tick of each second).
         for asset, w in cur.items():
-            if self._logged_second.get(asset) == second:
-                continue
-            self._logged_second[asset] = second
             a = strategies.get(asset)
             top = fresh.get(w.slug)
             s = book_sides(top) if top is not None else None
@@ -346,6 +347,19 @@ class App:
             zb = z_blend(a, p0=to_decimal(w.price_to_beat) if w.price_to_beat else None,
                          spot=to_decimal(spot) if spot is not None else None,
                          spot_samples=self.spot_buffers[asset].samples, window_close_ms=close, now_ms=now)
+            go_now = (w.open_ms, a.side) if a is not None and a.state == STATE_GO else None
+            if go_now is not None and self._prev_go.get(asset) != go_now:
+                up = a.side == UP
+                sl.add_go({"ts_ms": now, "window_start": w.open_ms, "coin": asset, "side": a.side,
+                           "seconds_left": Decimal(close - now).scaleb(-3), "z": _q6(a.z), "z_blend": _q6(zb),
+                           "ask": (s.up_ask if up else s.down_ask) if s else None,
+                           "bid": (s.up_bid if up else s.down_bid) if s else None,
+                           # update_go's alert decision (also with --no-voice), never recomputed here
+                           "alerted": "true" if a.side in go_alerted.get(asset, ()) else "false"})
+            self._prev_go[asset] = go_now
+            if self._logged_second.get(asset) == second:
+                continue
+            self._logged_second[asset] = second
             sl.add_row({"ts_ms": now, "window_start": w.open_ms, "coin": asset,
                         "seconds_left": Decimal(close - now).scaleb(-3), "p0": w.price_to_beat, "spot": spot,
                         "sigma_bps": _q6(a.sigma_bps if a else None), "lead_bps": _q6(a.lead_bps if a else None),
@@ -449,15 +463,9 @@ class App:
                 down_ask=to_decimal(sides.down_ask) if sides and sides.down_ask else None, cfg=sc,
                 book_fresh=top is not None)
         slot = slot_summary([(asset, strategies.get(asset)) for asset in self.cfg.assets])
-        if self.strategy_log is not None:
-            try:
-                self._log_strategy(now, cur, fresh, spots, strategies)
-            except Exception:                             # the CSV log must never break the tick
-                if not self._log_failed:
-                    self._log_failed = True
-                    log.exception("strategy log row failed; further failures are not logged")
 
         # GO alerts: once per (window, coin, side), silent baseline at start / after a reconnect
+        go_alerted: dict[str, set[str]] = {}               # sides whose GO alert update_go fired this tick
         for asset in self.cfg.assets:
             w = cur.get(asset)
             if w is None:
@@ -468,6 +476,16 @@ class App:
                 connects=self.books.connects, z_hold=sc.z_hold, fading=sc.alert_fading)
             for ev in go_events:
                 self._go_alert(ev, now)
+                if ev.kind == GO_KIND:
+                    go_alerted.setdefault(asset, set()).add(ev.side)
+
+        if self.strategy_log is not None:
+            try:
+                self._log_strategy(now, cur, fresh, spots, strategies, go_alerted)
+            except Exception:                             # the CSV log must never break the tick
+                if not self._log_failed:
+                    self._log_failed = True
+                    log.exception("strategy log row failed; further failures are not logged")
 
         # snapshot
         coins = []
