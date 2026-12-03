@@ -218,7 +218,9 @@ def evaluate(prev: StrategyState | None, *, now_ms: int, window_open_ms: int, wi
     in_band = cfg.ask_min <= ask <= cfg.ask_max
     low, high = cfg.avoid_band
     if latched and z is not None and z >= cfg.z_hold and in_band and tau >= cfg.min_seconds_left:
-        state, reason = GO, f"z {z_text(z)}, holding (>= {cfg.z_hold})"
+        # GO reasons show only the ask (z is shown next to the pill). "holding" marks a GO kept
+        # by hysteresis alone: z_hold <= z < z_go, where a fresh entry would not be allowed.
+        state, reason = GO, f"ask {cents_text(ask)}¢" + (" · holding" if z < cfg.z_go else "")
     elif tau < cfg.min_seconds_left:
         secs = max(ZERO, tau.to_integral_value(rounding=ROUND_FLOOR))
         state, reason = NO, f"{secs} s left, need {cfg.min_seconds_left}"
@@ -229,7 +231,7 @@ def evaluate(prev: StrategyState | None, *, now_ms: int, window_open_ms: int, wi
     elif z < cfg.z_watch:
         state, reason = NO, f"z {z_text(z)}, need {cfg.z_watch}"
     elif z >= cfg.z_go and in_band:
-        state, reason = GO, f"z {z_text(z)}, ask {cents_text(ask)}¢"
+        state, reason = GO, f"ask {cents_text(ask)}¢"
     elif z >= cfg.z_go:
         state, reason = WATCH, f"ask {cents_text(ask)}¢, too {'high' if ask > cfg.ask_max else 'low'}"
     else:

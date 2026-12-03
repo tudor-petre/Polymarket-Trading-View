@@ -173,7 +173,7 @@ def test_z_thresholds(scfg) -> None:
     a = run(scfg, None, 150_000, z="2.2")[1]
     assert (a.state, a.reason) == (WATCH, "z 2.2, need 2.5")
     a = run(scfg, None, 150_000, z="2.6")[1]
-    assert (a.state, a.reason) == (GO, "z 2.6, ask 90¢")
+    assert (a.state, a.reason) == (GO, "ask 90¢")
 
 
 def test_z_exactly_at_the_thresholds_is_inclusive(scfg) -> None:
@@ -195,7 +195,7 @@ def test_hysteresis_holds_go_until_below_z_hold(scfg) -> None:
     st, a = run(scfg, None, 150_000, z="2.5")
     assert a.state == GO
     st, a = run(scfg, st, 151_000, z="2.4")
-    assert (a.state, a.reason) == (GO, "z 2.4, holding (>= 2.3)")
+    assert (a.state, a.reason) == (GO, "ask 90¢ · holding")
     st, a = run(scfg, st, 152_000, z="2.29")
     assert a.state == WATCH
     st, a = run(scfg, st, 153_000, z="2.4")                               # re-entry needs 2.5 again
@@ -370,3 +370,18 @@ def test_strategy_module_is_pure() -> None:
     modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
               {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert modules <= {"__future__", "collections.abc", "dataclasses", "decimal"}
+
+
+def test_go_reason_is_the_ask_or_the_ask_holding(scfg) -> None:
+    """GO reasons: "ask N¢" for a GO that meets z_go, "ask N¢ · holding" only for a GO kept
+    by hysteresis (z_hold <= z < z_go). z itself is shown next to the pill, never here."""
+    import re
+
+    form = re.compile(r"ask \d+(\.\d+)?¢( · holding)?")
+    st, fresh = run(scfg, None, 150_000, z="3", up_ask=D("0.85"))
+    st, still_high = run(scfg, st, 151_000, z="2.6", up_ask=D("0.98"))      # latched, but z >= z_go
+    st, held = run(scfg, st, 152_000, z="2.4", up_ask=D("0.90"))            # latched, z_hold <= z < z_go
+    assert [a.state for a in (fresh, still_high, held)] == [GO, GO, GO]
+    assert (fresh.reason, still_high.reason, held.reason) == ("ask 85¢", "ask 98¢", "ask 90¢ · holding")
+    for a in (fresh, still_high, held):
+        assert form.fullmatch(a.reason) and "z" not in a.reason

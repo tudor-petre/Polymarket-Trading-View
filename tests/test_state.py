@@ -255,14 +255,14 @@ def test_alert_view_for_unknown_kind_is_a_clock_shape() -> None:
 
 def go_assessment(z="2.79") -> Assessment:
     D = Decimal
-    return Assessment(GO, "z 2.7, ask 91¢", side=UP, z=D(z), lead_bps=D("6.687"), sigma_bps=D("0.8123"),
+    return Assessment(GO, "ask 91¢", side=UP, z=D(z), lead_bps=D("6.687"), sigma_bps=D("0.8123"),
                       sd=D("2.4"), tau_s=D("150"), ask=D("0.91"), trend="up", dont_add=True, history_s=299)
 
 
 def test_strategy_block_is_plain_text(cfg, window) -> None:
     s = snap(cfg, [coin(window, strategy=go_assessment())])
     assert s["coins"][0]["strategy"] == {
-        "state": "GO", "side": "Up", "z": "2.7", "trend": "up", "reason": "z 2.7, ask 91¢", "dont_add": True,
+        "state": "GO", "side": "Up", "z": "2.7", "trend": "up", "reason": "ask 91¢", "dont_add": True,
         "ask_c": "91", "lead_bps": "6.69", "sigma_bps": "0.81", "history_s": 299}
     assert floats_in(s) == [] and json.loads(json.dumps(s)) == s
 

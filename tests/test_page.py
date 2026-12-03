@@ -409,6 +409,8 @@ def test_every_card_state_class_is_styled_without_changing_the_card_size() -> No
     assert "var(--alert-up-bg)" in go and "border-color: var(--up)" in go and "inset 0 0 0 1px var(--up)" in go
     assert "border-color: var(--last)" in watch
     assert "var(--alert-down-border)" in dont and "inset 0 0 0 1px var(--alert-down-border)" in dont
+    assert "background: var(--alert-down-bg)" in dont                  # the card reads red, not green
+    assert ".coin.is-go.is-dont-add" not in CSS                         # any card with dont_add, not only GO
     assert CSS.index(".coin.is-dont-add") > CSS.index(".coin.is-go")    # same specificity: red overrides green
     for rule in (go, watch, dont):                                      # colour only: 1px border stays 1px
         assert not re.search(r"\bborder(-width)?\s*:|padding|margin|outline-offset", rule), rule
