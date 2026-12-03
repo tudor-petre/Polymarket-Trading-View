@@ -53,7 +53,7 @@ class AlertLine:
     """One ANNOUNCED alert (silent baseline fires never become an AlertLine)."""
 
     t_ms: int
-    kind: str                        # "price" or "clock"
+    kind: str                        # "price" (level), "go", "fading" or "clock"
     text: str                        # full console text, e.g. "SOL Up 91 (ask 0.92)"
     window_open_ms: int | None = None   # the window it fired in
     coin: str | None = None          # price alerts
@@ -61,6 +61,7 @@ class AlertLine:
     level: Decimal | None = None
     ask: Decimal | None = None
     at_s: int | None = None          # clock alerts: seconds into the window
+    z: Decimal | None = None         # go / fading alerts: that side's z
 
 
 @dataclass(frozen=True)
@@ -102,8 +103,9 @@ def _side_view(bid: str | None, ask: str | None) -> dict:
 
 
 def alert_view(a: AlertLine) -> dict:
-    out: dict = {"t_ms": a.t_ms, "kind": a.kind, "text": a.text, "window_open_ms": a.window_open_ms}
-    if a.kind == "price":
+    out: dict = {"t_ms": a.t_ms, "kind": a.kind, "text": a.text, "window_open_ms": a.window_open_ms,
+                 "z": None if a.z is None else z_text(a.z)}
+    if a.kind in ("price", "go", "fading"):
         out.update(coin=a.coin, side=a.side,
                    level=None if a.level is None else format(a.level, "f"),
                    label=None if a.level is None else level_label(a.level),
@@ -114,8 +116,8 @@ def alert_view(a: AlertLine) -> dict:
 
 
 def latest_price_view(a: AlertLine | None, levels: Sequence[Decimal], open_ms: int) -> dict | None:
-    """The latest ANNOUNCED price alert, with the next level up for that side (None at the
-    top level) and whether it fired in the window that is open now."""
+    """The latest ANNOUNCED level or GO alert, with the next level up for that side (None at
+    the top level, and for a GO) and whether it fired in the window that is open now."""
     if a is None:
         return None
     nxt = next((lv for lv in sorted(levels) if a.level is not None and lv > a.level), None)

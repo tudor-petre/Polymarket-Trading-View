@@ -11,10 +11,14 @@ Price-level alerts are built to be HEARD as fast as possible (CLAUDE.md "Alerts"
 - ONE queue and ONE worker, so speech never overlaps: a price item plays its phrase,
   then its level sound; a clock item plays its message (the clock sound itself is played
   at once, outside the queue).
-- Priority: a price item goes AHEAD of every waiting clock item (behind earlier price
-  items), but never cuts off whatever is already playing.
+- Priority: GO > price (levels, fading) > clock. A GO item goes ahead of every waiting
+  price and clock item (behind earlier GO items); a price item goes ahead of waiting
+  clock items (behind earlier GO and price items). Nothing ever cuts off what is playing.
 - Drop rule: when more than ``voice_queue_max`` items are waiting, the oldest PRICE item
-  is dropped; clock items are never dropped.
+  is dropped first, then (only if no price item waits) the oldest GO item; clock items
+  are never dropped.
+- GO alerts (strategy indicator): "B T C go up", then the GO sound (``strategy.go_sound``);
+  with voice off the sound plays at once. Optional fading alerts: "sol fading up", no sound.
 - The console line and the notification are immediate (outside the queue) and keep the
   full text with the actual ask, e.g. "ALERT SOL Up 88 (ask 0.89)".
 
@@ -40,7 +44,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from view.alerts import SIDES, ClockEvent, LevelEvent, clock_key, phrase_key, spoken_phrase
+from view.alerts import (SIDES, ClockEvent, GoEvent, LevelEvent, clock_key, fading_key, fading_phrase, go_key,
+                         go_phrase, phrase_key, spoken_phrase)
+from view.strategy import z_text
 from view.config import AlertsConfig
 
 log = logging.getLogger("view.alerts")
@@ -50,7 +56,7 @@ AFPLAY, SAY, OSASCRIPT = "/usr/bin/afplay", "/usr/bin/say", "/usr/bin/osascript"
 NOTIFY_SCRIPT = ("-e", "on run argv",
                  "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
                  "-e", "end run")
-PRICE, CLOCK = "price", "clock"
+GO, PRICE, CLOCK = "go", "price", "clock"          # voice priority, highest first
 MAX_TEXT = 200
 RENDER_CONCURRENCY = 4
 TEMP_PREFIX = "pm5m-view-"
@@ -80,16 +86,19 @@ def is_forbidden_location(path: Path) -> bool:
 
 @dataclass(frozen=True)
 class Spoken:
-    kind: str                # PRICE or CLOCK
+    kind: str                # GO, PRICE or CLOCK
     text: str                # what is said (live fallback)
     key: str | None = None   # pre-rendered file stem, if any
     sound: str | None = None  # level sound played right after the phrase (price items)
 
 
 class Notifier:
-    def __init__(self, cfg: AlertsConfig, *, voice: bool | None = None, spawn: Spawn | None = None) -> None:
+    def __init__(self, cfg: AlertsConfig, *, voice: bool | None = None, spawn: Spawn | None = None,
+                 go_sound: str | None = None, fading: bool = False) -> None:
         o = cfg.outputs
         self.cfg = cfg
+        self.go_sound = go_sound                        # strategy.go_sound (None: GO is spoken only)
+        self.fading = fading                            # strategy.alert_fading: render its phrases too
         self.rate = str(cfg.voice.rate)
         self.sound_on = o.sound
         self.voice_on = o.voice if voice is None else (o.voice and voice)
@@ -121,6 +130,31 @@ class Notifier:
         else:
             self.play(ev.sound)                           # no voice: the sound is the alert, at once
 
+    def _pronounce(self, coin: str) -> dict[str, str]:
+        return {coin: coin, **self.cfg.voice.pronounce}
+
+    def go_alert(self, ev: GoEvent) -> None:
+        """Console line and notification at once; then, ahead of every waiting level and clock
+        item: "B T C go up", then the GO sound (no voice: the sound at once)."""
+        z = "–" if ev.z is None else z_text(ev.z)
+        ask = "–" if ev.ask is None else format(ev.ask, "f")
+        log.info("GO %s %s (z %s, ask %s)", ev.coin, ev.side, z, ask)
+        self.notify(ev.message, f"z {z} · ask {ask}")
+        if self.voice_on:
+            self.enqueue(Spoken(GO, go_phrase(ev.coin, ev.side, self._pronounce(ev.coin)), go_key(ev.coin, ev.side),
+                                self.go_sound))
+        elif self.go_sound:
+            self.play(self.go_sound)
+
+    def fading_alert(self, ev: GoEvent) -> None:
+        """Optional: console line, notification, and "sol fading up" as a price-priority item (no sound)."""
+        z = "–" if ev.z is None else z_text(ev.z)
+        log.info("FADING %s %s (z %s)", ev.coin, ev.side, z)
+        self.notify(ev.message, f"z {z}")
+        if self.voice_on:
+            self.enqueue(Spoken(PRICE, fading_phrase(ev.coin, ev.side, self._pronounce(ev.coin)),
+                                fading_key(ev.coin, ev.side)))
+
     def clock_alert(self, ev: ClockEvent) -> None:
         log.info("CLOCK %ss: %s", ev.at_s, ev.say)
         self.play(self.cfg.clock_sound)
@@ -143,31 +177,38 @@ class Notifier:
             self.enqueue(Spoken(kind, text, key))
 
     def enqueue(self, item: Spoken) -> None:
-        """Price items go ahead of waiting clock items (FIFO among price items); then the
-        drop rule. The item being played is not in the queue, so it is never affected."""
+        """GO items go ahead of waiting price and clock items, price items ahead of waiting
+        clock items (FIFO within each kind); then the drop rule. The item being played is
+        not in the queue, so it is never affected."""
         item = Spoken(item.kind, clean(item.text), item.key, item.sound)
         if not item.text:
             return
-        if item.kind == PRICE:
-            waiting_prices = sum(1 for m in self.queue if m.kind == PRICE)
-            self.queue.insert(waiting_prices, item)       # the queue is always [prices..., clocks...]
+        n_go = sum(1 for m in self.queue if m.kind == GO)
+        n_price = sum(1 for m in self.queue if m.kind == PRICE)
+        if item.kind == GO:
+            self.queue.insert(n_go, item)                 # the queue is always [gos..., prices..., clocks...]
+        elif item.kind == PRICE:
+            self.queue.insert(n_go + n_price, item)
         else:
             self.queue.append(item)
         while len(self.queue) > self.cfg.voice_queue_max:
-            oldest_price = next((m for m in self.queue if m.kind == PRICE), None)
-            if oldest_price is None:
+            victim = next((m for m in self.queue if m.kind == PRICE), None) or \
+                next((m for m in self.queue if m.kind == GO), None)
+            if victim is None:
                 break                                     # only clock messages: keep them all
-            self.queue.remove(oldest_price)
-            self.dropped.append(oldest_price)
-            log.info("voice queue full: dropped %r", oldest_price.text)
+            self.queue.remove(victim)
+            self.dropped.append(victim)
+            log.info("voice queue full: dropped %r", victim.text)
         self._ensure_worker()
         self._wake.set()
 
     # -------------------------------------------------------------- pre-render
 
     def phrases(self, assets: Iterable[str]) -> dict[str, str]:
-        """Every key -> text to pre-render: coin x side x level, plus each clock message."""
+        """Every key -> text to pre-render: coin x side x level, each clock message, the GO
+        phrase per coin x side, and the fading phrases only when fading is on."""
         out = {}
+        assets = list(assets)
         for coin in assets:
             for side in SIDES:
                 for lv in self.cfg.levels:
@@ -175,6 +216,11 @@ class Notifier:
                     out[phrase_key(coin, side, lv.price)] = clean(self.phrase(ev))
         for c in self.cfg.clock:
             out[clock_key(c.at_s)] = clean(c.say)
+        for coin in assets:
+            for side in SIDES:
+                out[go_key(coin, side)] = clean(go_phrase(coin, side, self._pronounce(coin)))
+                if self.fading:
+                    out[fading_key(coin, side)] = clean(fading_phrase(coin, side, self._pronounce(coin)))
         return out
 
     def start_prepare(self, assets: Iterable[str]) -> None:

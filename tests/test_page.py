@@ -468,3 +468,35 @@ def test_coins_column_keeps_the_no_scroll_layout() -> None:
     assert "min-height: 0" in _rule(".coin-grid") and "flex: 0 0 auto" in _rule(".slot")
     m = re.search(r"@media \(max-height: 639px\)[^{]*\{(.*?)\n\}", CSS, re.S)
     assert ".coins-col" in m.group(1)
+
+
+# ------------------------------------------------------------------ GO alerts on the page
+
+
+def test_js_handles_go_and_fading_alerts() -> None:
+    assert 'la.kind === "go"' in JS and "${la.coin} ${la.side} GO" in JS
+    assert "z ${la.z" in JS                                            # sub-line: z and ask
+    for kind in ("go:", "fading:"):
+        assert kind in JS, kind
+    assert "${a.coin} ${a.side} GO" in JS and "${a.coin} ${a.side} fading" in JS
+    assert re.search(r"\.rl-dot\.dot-fading\s*\{[^}]*var\(--last\)", CSS)
+    # A GO card uses the side's colours, like the level alerts (no GO-only card colour).
+    assert "is-go-alert" not in JS and 'la.side === "Up"' in JS and 'la.side === "Down"' in JS
+
+
+def test_every_field_the_page_reads_from_a_go_alert_exists(cfg) -> None:
+    from tests.test_state import NOW, coin, go_line
+    from view.exchange import parse_market
+    from view.markets import window_from_market
+    from view.state import ClockInfo, build_snapshot
+    from tests.conftest import load_fixture
+
+    w, _ = window_from_market(parse_market(load_fixture("market_resolved_btc_5m.json")["market"]), cfg)
+    s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w)], book_state="connected", spot_connected={},
+                       clock=ClockInfo(None, None), alerts=[go_line(), go_line("fading")], latest_price=go_line())
+    la = s["latest_price_alert"]
+    for key in set(re.findall(r"\bla\.(\w+)", JS)):
+        assert key in la, f"la.{key}"
+    for a in s["alerts"]:
+        for key in set(re.findall(r"\ba\.(\w+)", JS)):
+            assert key in a, f"a.{key}"

@@ -174,6 +174,8 @@ class StrategyConfig:
     min_sigma_history_s: int           # fewer 1 s returns than this: NO DATA
     trend_lookback_s: int              # trend: z now vs z this many seconds ago
     stake_usd: Decimal                 # display text only
+    go_sound: str                      # built-in sound after the GO phrase
+    alert_fading: bool                 # also announce "fading" (off by default)
 
 
 @dataclass(frozen=True)
@@ -539,7 +541,8 @@ def _parse_risk(raw: Any, window_s: int) -> RiskConfig:
 
 
 STRATEGY_KEYS = {"z_go", "z_hold", "z_watch", "ask_min", "ask_max", "avoid_band", "min_seconds_left",
-                 "sigma_lookback_s", "min_sigma_history_s", "trend_lookback_s", "stake_usd"}
+                 "sigma_lookback_s", "min_sigma_history_s", "trend_lookback_s", "stake_usd", "go_sound",
+                 "alert_fading"}
 STAKE_MAX_USD = Decimal(10_000)        # a display label; a huge value is surely a typo
 
 
@@ -561,6 +564,8 @@ def _parse_strategy(raw: Any, window_s: int) -> StrategyConfig:
                                  maximum=2 * window_s),
         trend_lookback_s=_int(s["trend_lookback_s"], "strategy.trend_lookback_s", maximum=window_s - 1),
         stake_usd=_decimal_str(s["stake_usd"], "strategy.stake_usd"),
+        go_sound=_sound(s["go_sound"], "strategy.go_sound"),
+        alert_fading=_bool(s["alert_fading"], "strategy.alert_fading"),
     )
     if not cfg.z_watch < cfg.z_hold < cfg.z_go:
         raise ConfigError("strategy: need z_watch < z_hold < z_go")

@@ -23,6 +23,17 @@ Each (window, offset) fires at most once. The first tick is a silent baseline (n
 alert for offsets already passed at startup). A crossing noticed more than
 ``max_late_s`` late (e.g. the Mac slept) is skipped, never announced late. A clock
 that jumps backwards, or forward by more than ``MAX_TICK_GAP_MS``, re-baselines silently.
+
+GO (strategy indicator, view/strategy.py), per coin, evaluated on the tick:
+- Fire when the coin's state CHANGES to GO, at most once per (window, coin, side): a GO
+  that drops and returns in the same window is silent; the other side is its own alert.
+- Silent baseline like the levels: the first assessment that is not NO DATA after start,
+  or after a markets-WebSocket reconnect (``connects`` changed), counts a GO as fired,
+  silently. NO DATA is a gap (no fire, no re-baseline). A new window does NOT baseline
+  (the app was watching), but the fired set resets.
+- Fading (optional, off by default): the side that was GO on the previous evaluation now
+  has z below ``z_hold`` (a leader flip counts: that side's z is negative). GO lost to
+  the ask band, the 20 s cut-off with z still >= z_hold, or NO DATA is not fading.
 """
 
 from __future__ import annotations
@@ -32,6 +43,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from view.config import ClockAlert, LevelAlert
+from view.strategy import GO as STATE_GO
+from view.strategy import NO_DATA as STATE_NO_DATA
 
 UP, DOWN = "Up", "Down"
 SIDES = (UP, DOWN)
@@ -181,3 +194,84 @@ def _recent(fired: frozenset[tuple[int, int]], now_ms: int) -> frozenset[tuple[i
     """Keep only the current and previous windows' entries (the set never grows)."""
     return frozenset(k for k in fired if k[0] >= now_ms - now_ms % WINDOW_MS - WINDOW_MS)
 
+
+
+# --------------------------------------------------------------------------- GO
+
+GO_KIND, FADING_KIND = "go", "fading"
+
+
+@dataclass(frozen=True)
+class GoEvent:
+    coin: str
+    side: str
+    kind: str                           # "go" or "fading"
+    z: Decimal | None                   # that side's z (negative after a leader flip)
+    ask: Decimal | None                 # that side's ask, when known
+    window_open_ms: int
+
+    @property
+    def message(self) -> str:
+        """Display text, e.g. "BTC Up GO", "SOL Down fading"."""
+        return f"{self.coin} {self.side} {'GO' if self.kind == GO_KIND else 'fading'}"
+
+
+def go_phrase(coin: str, side: str, pronounce: Mapping[str, str]) -> str:
+    """What is SAID for a GO: "[coin] go [up/down]", e.g. "B T C go up"."""
+    return f"{pronounce[coin]} go {side.lower()}"
+
+
+def fading_phrase(coin: str, side: str, pronounce: Mapping[str, str]) -> str:
+    """What is SAID for a fading GO: "[coin] fading [up/down]", e.g. "sol fading up"."""
+    return f"{pronounce[coin]} fading {side.lower()}"
+
+
+def go_key(coin: str, side: str) -> str:
+    return f"go_{coin.lower()}_{side.lower()}"
+
+
+def fading_key(coin: str, side: str) -> str:
+    return f"fading_{coin.lower()}_{side.lower()}"
+
+
+@dataclass(frozen=True)
+class GoState:
+    """GO alert state of one coin inside one window."""
+
+    window_open_ms: int
+    fired: frozenset[tuple[str, str]]   # (kind, side) done in this window (fired or baseline)
+    prev_go_side: str | None            # side that was GO on the previous evaluation
+    baselined: bool                     # a non-NO-DATA assessment was seen since start/reconnect
+    connects: int                       # feed connection count the baseline belongs to
+
+
+def update_go(state: GoState | None, *, coin: str, window_open_ms: int, assessment, connects: int,
+              z_hold: Decimal, fading: bool) -> tuple[GoState, list[GoEvent]]:
+    """One strategy assessment for one coin (``view.strategy.Assessment``). Returns the new
+    state and the GO / fading alerts to fire."""
+    if state is None:
+        state = GoState(window_open_ms, frozenset(), None, False, connects)
+    elif state.window_open_ms != window_open_ms:                     # new window: fired set resets
+        state = GoState(window_open_ms, frozenset(), None, state.baselined, state.connects)
+    if state.connects != connects:                                   # reconnect: next real view is a baseline
+        state = GoState(window_open_ms, state.fired, None, False, connects)
+    a = assessment
+    if a is None or a.state == STATE_NO_DATA or a.side is None:
+        return GoState(window_open_ms, state.fired, None, state.baselined, connects), []   # gap
+    is_go = a.state == STATE_GO
+    if not state.baselined:                                          # silent baseline
+        fired = state.fired | ({(GO_KIND, a.side)} if is_go else set())
+        return GoState(window_open_ms, fired, a.side if is_go else None, True, connects), []
+    fired = set(state.fired)
+    events: list[GoEvent] = []
+    prev = state.prev_go_side
+    if fading and prev is not None and (not is_go or a.side != prev) and a.z is not None:
+        z_prev = a.z if a.side == prev else -a.z                     # the old side's z
+        if z_prev < z_hold and (FADING_KIND, prev) not in fired:
+            fired.add((FADING_KIND, prev))
+            events.append(GoEvent(coin, prev, FADING_KIND, z_prev, a.ask if a.side == prev else None,
+                                  window_open_ms))
+    if is_go and (GO_KIND, a.side) not in fired:
+        fired.add((GO_KIND, a.side))
+        events.append(GoEvent(coin, a.side, GO_KIND, a.z, a.ask, window_open_ms))
+    return GoState(window_open_ms, frozenset(fired), a.side if is_go else None, True, connects), events

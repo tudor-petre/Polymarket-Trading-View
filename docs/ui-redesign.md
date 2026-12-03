@@ -92,6 +92,10 @@ Data comes from the snapshot (`coins[].strategy`, `slot`, `strategy_cfg`; comput
 - All new text is at most 16px, so the latest-alert card stays the largest element.
 - **Spacing to fit 1230×700** (measured: cards clipped 19 px before): slot padding 7px 14px, row gap 2px, rows 22px; coin card padding 12px 14px, gap 7px; fact lines gap 0; tile padding 6px 12px. No font size changed. With every state shown, each card has ~9 px to spare at 1230×700.
 
+## GO alerts on the page (2026-12-02, strategy indicator step 4)
+- **Latest alert card** also shows GO alerts: title "BTC Up GO" (no ask on the title line), sub-line "z 3.1 · ask 91¢". Card colours follow the side like level alerts (`is-up` green, `is-down` red), neutral "last window" once closed. Fading alerts never replace it.
+- **Recent list:** GO rows "BTC Up GO" with the side's dot (`dot-up` / `dot-down`) and the ask; fading rows "SOL Up fading" with an amber dot (`dot-fading`, `--last`) and its z.
+
 ### States
 - Disconnected: full-width banner above the clock card, bg `#2B1518`, border `#5A2328`, title `#FFD3D5`, detail `#E0A9AC`, with reconnect countdown; prices greyed.
 - No window (maintenance?), key rejected, clock offset ≥5 s: surface cards with a 40px icon tile, 17px title, 14px muted explanation, one status line. Same wording as the current page.

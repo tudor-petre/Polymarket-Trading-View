@@ -265,7 +265,8 @@ def test_alerts_module_is_pure() -> None:
     tree = ast.parse(src)
     modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
               {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    assert modules <= {"__future__", "collections.abc", "dataclasses", "decimal", "view.config"}
+    # view.strategy is itself pure (its own test checks that): only its state constants are used.
+    assert modules <= {"__future__", "collections.abc", "dataclasses", "decimal", "view.config", "view.strategy"}
     # Checked on the syntax tree, not the text, so words in docstrings don't count.
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert not called & {"open", "print", "input", "eval", "exec", "__import__"}
@@ -307,3 +308,109 @@ def test_risk_and_safe_fire_once_each_even_when_ticks_straddle_both() -> None:
     assert fired == [(W, 120), (W, 160)]
     _, fired, _ = ticks([W + 118_000, W + 120_900, W + 159_000, W + 162_000])      # 2.9 s and 2 s late: still fire
     assert fired == [(W, 120), (W, 160)]
+
+
+# ------------------------------------------------------------------ GO alerts
+
+from view.alerts import (FADING_KIND, GO_KIND, GoEvent, GoState, fading_key, fading_phrase, go_key,  # noqa: E402
+                         go_phrase, update_go)
+from view.strategy import GO as S_GO, NO as S_NO, NO_DATA as S_NODATA, WATCH as S_WATCH, Assessment  # noqa: E402
+
+GW = 1_795_209_600_000
+Z_HOLD = Decimal("2.3")
+
+
+def asm(state: str, side: str | None = "Up", z: str | None = "3", ask: str = "0.90") -> Assessment:
+    return Assessment(state, "", side=side, z=None if z is None else Decimal(z), ask=Decimal(ask))
+
+
+def go_run(steps, *, connects=1, window=GW, fading=False, st=None):
+    """Feed assessments in order; return (state, all events, events per step)."""
+    per = []
+    for a in steps:
+        if isinstance(a, tuple):                                # (assessment, connects, window)
+            a, connects, window = a
+        st, evs = update_go(st, coin="BTC", window_open_ms=window, assessment=a, connects=connects,
+                            z_hold=Z_HOLD, fading=fading)
+        per.append(evs)
+    return st, [e for evs in per for e in evs], per
+
+
+def test_go_transition_fires_once_with_z_and_ask() -> None:
+    _, evs, per = go_run([asm(S_WATCH, z="2.2"), asm(S_GO, z="2.6", ask="0.91"), asm(S_GO, z="2.8")])
+    assert per[0] == [] and per[2] == []
+    assert evs == [GoEvent("BTC", "Up", GO_KIND, Decimal("2.6"), Decimal("0.91"), GW)]
+    assert evs[0].message == "BTC Up GO"
+
+
+def test_go_that_drops_and_returns_in_the_same_window_is_silent() -> None:
+    _, evs, _ = go_run([asm(S_NO, z="1"), asm(S_GO), asm(S_WATCH, z="2.2"), asm(S_NODATA, side=None, z=None),
+                        asm(S_GO)])
+    assert len(evs) == 1
+
+
+def test_the_other_side_in_the_same_window_fires_once() -> None:
+    _, evs, _ = go_run([asm(S_NO), asm(S_GO, "Up"), asm(S_GO, "Down"), asm(S_NO, "Up"), asm(S_GO, "Down")])
+    assert [(e.side, e.kind) for e in evs] == [("Up", GO_KIND), ("Down", GO_KIND)]
+
+
+def test_a_new_window_fires_again_and_does_not_baseline() -> None:
+    _, evs, _ = go_run([asm(S_NO), asm(S_GO), (asm(S_GO), 1, GW + 300_000)])
+    assert [e.window_open_ms for e in evs] == [GW, GW + 300_000]          # GO at the new window's first view
+
+
+def test_already_go_at_startup_is_a_silent_baseline() -> None:
+    st, evs, _ = go_run([asm(S_NODATA, side=None, z=None), asm(S_GO), asm(S_WATCH, z="2.2"), asm(S_GO)])
+    assert evs == []                                                      # first real view was GO: silent
+    assert (GO_KIND, "Up") in st.fired and st.baselined
+
+
+def test_already_go_after_a_reconnect_is_silent_and_fired_stays_fired() -> None:
+    steps = [asm(S_NO), asm(S_GO, "Up"),                                  # fires (connects 1)
+             (asm(S_NODATA, side=None, z=None), 2, GW),                  # reconnect: gap
+             (asm(S_GO, "Down"), 2, GW),                                  # first view after reconnect: baseline
+             (asm(S_NO, "Down"), 2, GW), (asm(S_GO, "Down"), 2, GW),      # drop and return: silent
+             (asm(S_GO, "Up"), 2, GW)]                                    # Up already fired before: silent
+    _, evs, _ = go_run(steps)
+    assert [(e.side, e.kind) for e in evs] == [("Up", GO_KIND)]
+
+
+def test_no_data_gaps_neither_fire_nor_rebaseline() -> None:
+    _, evs, _ = go_run([asm(S_NO), asm(S_NODATA, side=None, z=None), asm(S_NODATA, side=None, z=None), asm(S_GO)])
+    assert len(evs) == 1                                                  # after a gap it still fires
+
+
+def test_fading_fires_once_when_z_drops_below_z_hold() -> None:
+    _, evs, per = go_run([asm(S_NO), asm(S_GO, z="2.6"), asm(S_WATCH, z="2.29", ask="0.88"), asm(S_GO, z="2.7"),
+                          asm(S_WATCH, z="2.0")], fading=True)
+    assert [(e.kind, e.z) for e in evs] == [(GO_KIND, Decimal("2.6")), (FADING_KIND, Decimal("2.29"))]
+    assert per[2][0].message == "BTC Up fading" and per[2][0].ask == Decimal("0.88")
+
+
+def test_fading_on_a_leader_flip_uses_the_old_sides_negative_z() -> None:
+    _, evs, _ = go_run([asm(S_NO), asm(S_GO, "Up"), asm(S_WATCH, "Down", z="2.1")], fading=True)
+    fade = evs[-1]
+    assert (fade.kind, fade.side, fade.z, fade.ask) == (FADING_KIND, "Up", Decimal("-2.1"), None)
+
+
+@pytest.mark.parametrize("lost", [
+    asm(S_WATCH, z="2.6", ask="0.99"),                                    # ask left the band, z still high
+    asm(S_NO, z="2.6"),                                                   # 20 s cut-off, z still high
+    asm(S_NODATA, side=None, z=None),                                     # data gap
+])
+def test_go_lost_for_other_reasons_is_not_fading(lost) -> None:
+    _, evs, _ = go_run([asm(S_NO), asm(S_GO), lost, asm(S_WATCH, z="1.0")], fading=True)
+    assert [e.kind for e in evs] == [GO_KIND]                             # later drops are not "right after GO"
+
+
+def test_fading_is_silent_when_turned_off() -> None:
+    _, evs, _ = go_run([asm(S_NO), asm(S_GO), asm(S_WATCH, z="2.0")], fading=False)
+    assert [e.kind for e in evs] == [GO_KIND]
+
+
+def test_go_phrases_and_keys() -> None:
+    p = {"BTC": "B T C", "SOL": "sol"}
+    assert go_phrase("BTC", "Up", p) == "B T C go up" and go_phrase("SOL", "Down", p) == "sol go down"
+    assert fading_phrase("SOL", "Down", p) == "sol fading down"
+    assert (go_key("BTC", "Up"), fading_key("XRP", "Down")) == ("go_btc_up", "fading_xrp_down")
+    assert GoState(GW, frozenset(), None, False, 0).fired == frozenset()

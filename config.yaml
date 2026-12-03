@@ -95,6 +95,8 @@ strategy:                     # strategy indicator (display + alerts only; never
   min_sigma_history_s: 120    # fewer 1 s returns than this: NO DATA
   trend_lookback_s: 10        # trend arrow: z now vs z this many seconds ago
   stake_usd: "5"              # DISPLAY TEXT ONLY ("Stake $5 flat"); never used to size anything
+  go_sound: Submarine         # played after the spoken "btc go up" (or at once with voice off)
+  alert_fading: false         # true: also say "btc fading up" when a GO side's z drops below z_hold
 
 phases:                       # seconds into the window: wait < risk < safe < last call < locked
   risk_s: 120                 # Risk window starts

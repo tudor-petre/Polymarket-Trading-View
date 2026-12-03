@@ -53,15 +53,18 @@ async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None
     2. one price alert per level, rotating coin and side so each pronunciation is heard
        ("B T C up 88", "eth down 91", "sol up 96", ...): phrase, then level sound, plus
        its notification;
-    3. the clock sound and each clock message.
+    3. the clock sound and each clock message;
+    4. every GO phrase (each coin Up, then Down: "B T C go up", then the GO sound), and the
+       fading phrases too when ``strategy.alert_fading`` is on.
     Deletes the pre-rendered files at the end. Imports nothing network-related."""
-    from view.alerts import SIDES, ClockEvent, LevelEvent
+    from view.alerts import FADING_KIND, GO_KIND, SIDES, ClockEvent, GoEvent, LevelEvent
 
     from view.notify import Notifier
 
     pause = TEST_PAUSE_S if pause_s is None else pause_s
     a = cfg.alerts
-    notifier = Notifier(a, voice=voice, spawn=spawn)
+    notifier = Notifier(a, voice=voice, spawn=spawn, go_sound=cfg.strategy.go_sound,
+                        fading=cfg.strategy.alert_fading)
     log.info("test alerts: outputs sound=%s voice=%s notification=%s (nothing connects to the network)",
              notifier.sound_on, notifier.voice_on, notifier.notify_on)
     try:
@@ -77,6 +80,15 @@ async def run_test_alerts(cfg, *, voice: bool, spawn=None, pause_s: float | None
             notifier.clock_alert(ClockEvent(0, c.at_s, c.say, 0))
             await notifier.drain()
             await asyncio.sleep(pause)
+        kinds = [GO_KIND] + ([FADING_KIND] if cfg.strategy.alert_fading else [])
+        z, ask = cfg.strategy.z_go + Decimal("0.6"), cfg.strategy.ask_min + Decimal("0.06")
+        for kind in kinds:
+            for coin in coins:
+                for side in SIDES:
+                    ev = GoEvent(coin, side, kind, z, ask, 0)
+                    (notifier.go_alert if kind == GO_KIND else notifier.fading_alert)(ev)
+                    await notifier.drain()
+                    await asyncio.sleep(pause)
     finally:
         await notifier.close()
     log.info("test alerts done")
@@ -123,7 +135,7 @@ async def run_live(cfg, formatter, *, voice: bool) -> int:
     r = cfg.rest
     reader = PolymarketReader(r.min_interval_s, timeout_s=r.timeout_s, normal_max_wait_s=r.normal_max_wait_s,
                               rate_limit_pause_s=r.rate_limit_pause_s, list_repeat_guard_s=r.list_repeat_guard_s)
-    notifier = Notifier(cfg.alerts, voice=voice)
+    notifier = Notifier(cfg.alerts, voice=voice, go_sound=cfg.strategy.go_sound, fading=cfg.strategy.alert_fading)
     notifier.start_prepare(cfg.assets)               # pre-render phrases in the background
     app = App(cfg, reader=reader, notifier=notifier, connector=connector)
     server = PageServer(cfg.server.port, lambda: app.snapshot_data, push_hz=cfg.server.push_hz)

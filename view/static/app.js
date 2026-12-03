@@ -155,6 +155,10 @@
       $("latest-title").textContent = "No price alerts yet this session";
       $("latest-ask").textContent = "";
       $("latest-sub").textContent = "";
+    } else if (la.kind === "go") {                 // strategy GO: side colours like levels, z and ask below
+      $("latest-title").textContent = `${la.coin} ${la.side} GO`;
+      $("latest-ask").textContent = "";
+      $("latest-sub").textContent = `z ${la.z ?? "–"} · ask ${centsText(la.ask_c)}`;
     } else {
       $("latest-title").textContent = `${la.coin} ${la.side} ${la.label}`;
       $("latest-ask").textContent = `ask ${trimZeros(la.ask)}`;
@@ -170,11 +174,14 @@
     const shown = recentExpanded ? alerts : alerts.slice(0, RECENT_COLLAPSED);
     const rows = shown.map((a) => {
       const li = el("li");
-      const dot = a.kind === "price" ? (a.side === "Up" ? "dot-up" : "dot-down") : "dot-clock";
-      const text = a.kind === "price" ? `${a.coin} ${a.side} ${a.label}` : a.text;
+      const sideDot = a.side === "Up" ? "dot-up" : "dot-down";
+      const dot = { price: sideDot, go: sideDot, fading: "dot-fading" }[a.kind] ?? "dot-clock";
+      const text = { price: `${a.coin} ${a.side} ${a.label}`, go: `${a.coin} ${a.side} GO`,
+                     fading: `${a.coin} ${a.side} fading` }[a.kind] ?? a.text;
+      const right = a.kind === "price" || a.kind === "go" ? `ask ${trimZeros(a.ask)}`
+                  : a.kind === "fading" ? `z ${a.z ?? "–"}` : "";
       li.append(el("span", `rl-dot ${dot}`), el("span", "rl-text", text),
-                el("span", "rl-ask num", a.kind === "price" ? `ask ${trimZeros(a.ask)}` : ""),
-                el("span", "rl-time num", hms(a.t_ms)));
+                el("span", "rl-ask num", right), el("span", "rl-time num", hms(a.t_ms)));
       return li;
     });
     if (!rows.length) rows.push(el("li", "muted", "none yet"));

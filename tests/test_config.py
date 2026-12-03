@@ -362,3 +362,12 @@ def test_strategy_is_validated(raw: dict, change: dict, match: str) -> None:
     raw["strategy"].update(change)
     with pytest.raises(ConfigError, match=match):
         parse_config(raw)
+
+
+def test_go_alert_settings(cfg, raw: dict) -> None:
+    assert (cfg.strategy.go_sound, cfg.strategy.alert_fading) == ("Submarine", False)
+    for change, match in (({"go_sound": "../evil"}, "sound name"), ({"alert_fading": "yes"}, "true or false")):
+        bad = __import__("copy").deepcopy(raw)
+        bad["strategy"].update(change)
+        with pytest.raises(ConfigError, match=match):
+            parse_config(bad)

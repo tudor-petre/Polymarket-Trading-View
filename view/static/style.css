@@ -146,6 +146,7 @@ h2, h3, p { margin: 0; }
 .rl-dot.dot-up { background: var(--dot-up); }
 .rl-dot.dot-down { background: var(--dot-down); }
 .rl-dot.dot-clock { background: var(--clock-dot); }
+.rl-dot.dot-fading { background: var(--last); }             /* optional "fading" GO alerts */
 .rl-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rl-ask { font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .rl-time { font-size: 15px; font-weight: 400; color: var(--muted); text-align: right; white-space: nowrap; }

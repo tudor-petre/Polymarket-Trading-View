@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from view.alerts import ClockEvent, LevelEvent
-from view.notify import AFPLAY, CLOCK, NOTIFY_SCRIPT, OSASCRIPT, PRICE, SAY, Notifier, clean, sound_path
+from view.alerts import ClockEvent, GoEvent, LevelEvent
+from view.notify import AFPLAY, CLOCK, GO, NOTIFY_SCRIPT, OSASCRIPT, PRICE, SAY, Notifier, Spoken, clean, sound_path
 
 
 class FakeProc:
@@ -407,12 +407,15 @@ import tempfile  # noqa: E402
 ASSETS = ["BTC", "ETH", "SOL", "XRP"]
 
 
-async def test_prerenders_all_29_phrases_with_exact_arguments(cfg) -> None:
+async def test_prerenders_all_37_phrases_with_exact_arguments(cfg) -> None:
     n, spawn = notifier(cfg)
-    assert await n.prepare(ASSETS) == 29                         # 4 coins x 2 sides x 3 levels + 5 clock
+    assert await n.prepare(ASSETS) == 37                         # 4 coins x 2 sides x 3 levels + 5 clock + 8 GO
     folder = n.render_dir
     renders = spawn.renders()
-    assert len(renders) == 29
+    assert len(renders) == 37
+    by_file_go = {Path(a[4]).name: a[-1] for a in renders}
+    assert by_file_go["go_btc_up.aiff"] == "B T C go up" and by_file_go["go_sol_down.aiff"] == "sol go down"
+    assert not [f for f in by_file_go if f.startswith("fading_")]   # fading is off by default
     by_file = {Path(a[4]).name: a for a in renders}
     assert by_file["sol_up_88.aiff"] == (SAY, "-r", "260", "-o", str(folder / "sol_up_88.aiff"), "sol up 88")
     assert by_file["btc_down_91.aiff"][-1] == "B T C down 91"
@@ -537,7 +540,122 @@ async def test_start_prepare_runs_in_the_background_and_close_cancels_it(cfg) ->
     n, spawn = notifier(cfg)
     n.start_prepare(ASSETS)
     await asyncio.sleep(0.05)
-    assert len(n.rendered) == 29
+    assert len(n.rendered) == 37
     folder = n.render_dir
     await n.close()
     assert not folder.exists()
+
+
+
+# ------------------------------------------------------------------- GO alerts
+
+
+def go_ev(coin="BTC", side="Up", kind="go", z="3.14", ask="0.91") -> GoEvent:
+    return GoEvent(coin, side, kind, Decimal(z), Decimal(ask), 0)
+
+
+async def test_fading_phrases_are_rendered_only_when_fading_is_on(cfg) -> None:
+    n, spawn = notifier(cfg, fading=True)
+    assert await n.prepare(ASSETS) == 45                         # 37 + 8 fading
+    names = {Path(a[4]).name: a[-1] for a in spawn.renders()}
+    assert names["fading_sol_up.aiff"] == "sol fading up" and names["fading_xrp_down.aiff"] == "X R P fading down"
+    await n.close()
+
+
+async def test_go_alert_plays_the_rendered_phrase_then_the_go_sound(cfg) -> None:
+    n, spawn = notifier(cfg, go_sound="Submarine")
+    await n.prepare(ASSETS)
+    n.go_alert(go_ev())
+    await settle(n)
+    played = [a[1] for a in spawn.argvs(AFPLAY)]
+    assert played[0].endswith("/go_btc_up.aiff") and played[1] == sound_path("Submarine")
+    notes = [a[-2:] for a in spawn.argvs(OSASCRIPT)]
+    assert notes == [("z 3.1 · ask 0.91", "BTC Up GO")]           # body, title as argv items
+
+
+async def test_go_alert_live_speech_before_rendering(cfg) -> None:
+    n, spawn = notifier(cfg, go_sound="Submarine")
+    n.go_alert(go_ev("SOL", "Down"))
+    await settle(n)
+    assert spawn.spoken() == ["sol go down"]
+    assert spawn.argvs(AFPLAY) == [(AFPLAY, sound_path("Submarine"))]
+
+
+async def test_go_without_voice_plays_the_sound_at_once(cfg) -> None:
+    n, spawn = notifier(cfg, voice=False, go_sound="Submarine")
+    n.go_alert(go_ev())
+    await settle(n)
+    assert spawn.argvs(SAY) == [] and spawn.argvs(AFPLAY) == [(AFPLAY, sound_path("Submarine"))]
+
+
+async def test_go_console_line(cfg, caplog) -> None:
+    n, _ = notifier(cfg)
+    with caplog.at_level(logging.INFO, logger="view.alerts"):
+        n.go_alert(go_ev())
+        await settle(n)
+    assert "GO BTC Up (z 3.1, ask 0.91)" in caplog.text
+
+
+async def test_fading_alert_is_a_price_item_without_sound(cfg) -> None:
+    n, spawn = notifier(cfg, go_sound="Submarine", fading=True)
+    n.fading_alert(go_ev("SOL", "Up", "fading", z="2.1"))
+    assert [(m.kind, m.text, m.sound) for m in n.queue] == [(PRICE, "sol fading up", None)]
+    await settle(n)
+    assert spawn.spoken() == ["sol fading up"] and spawn.argvs(AFPLAY) == []
+
+
+async def test_priority_go_then_level_then_clock_never_cutting_off_speech(cfg) -> None:
+    n, spawn = notifier(cfg, hold_say=True, go_sound="Submarine")
+    n.say("Risk window", CLOCK)                                  # starts playing at once (held)
+    await asyncio.sleep(0)
+    n.say("Safe window", CLOCK)
+    n.level_alert(eth_up_91())                                   # a level jumps the waiting clock
+    n.go_alert(go_ev())                                          # GO jumps the waiting level AND clock
+    assert [m.kind for m in n.queue] == [GO, PRICE, CLOCK]
+    assert [m.text for m in n.queue] == ["B T C go up", "eth up 91", "Safe window"]
+    assert spawn.spoken() == ["Risk window"]                     # the item playing was never cut off
+    await release_all(spawn)
+    await settle(n)
+    assert spawn.spoken() == ["Risk window", "B T C go up", "eth up 91", "Safe window"]
+
+
+async def test_go_items_keep_their_order_among_themselves(cfg) -> None:
+    n, spawn = notifier(cfg, hold_say=True)
+    n.say("Risk window", CLOCK)
+    await asyncio.sleep(0)
+    n.go_alert(go_ev())
+    n.go_alert(go_ev("XRP", "Down"))
+    assert [m.text for m in n.queue] == ["B T C go up", "X R P go down"]
+    await release_all(spawn)
+    await settle(n)
+
+
+async def test_drop_rule_drops_the_oldest_level_before_any_go(cfg) -> None:
+    n, spawn = notifier(cfg, hold_say=True)
+    n.say("Risk window", CLOCK)                                  # playing (not waiting)
+    await asyncio.sleep(0)
+    n.level_alert(eth_up_91())
+    n.go_alert(go_ev())
+    n.go_alert(go_ev("ETH", "Down"))
+    n.go_alert(go_ev("SOL", "Up"))                               # 4 waiting > 3: drop the LEVEL, keep every GO
+    assert [m.kind for m in n.queue] == [GO, GO, GO]
+    assert [m.text for m in n.dropped] == ["eth up 91"]
+    n.go_alert(go_ev("XRP", "Up"))                               # no level left: the oldest GO goes
+    assert [m.text for m in n.dropped] == ["eth up 91", "B T C go up"]
+    n.say("Safe window", CLOCK)                                  # clocks are never dropped
+    assert any(m.kind == CLOCK for m in n.queue)
+    await release_all(spawn)
+    await settle(n)
+
+
+async def test_go_never_drops_a_clock_message(cfg) -> None:
+    n, spawn = notifier(cfg, hold_say=True)
+    n.say("Risk window", CLOCK)
+    await asyncio.sleep(0)
+    for at in ("Safe window", "Thirty seconds", "Stop. Averaging minute."):
+        n.say(at, CLOCK)
+    n.go_alert(go_ev())                                          # 4 waiting: only the GO can go
+    assert [m.kind for m in n.queue] == [CLOCK, CLOCK, CLOCK]
+    assert [m.text for m in n.dropped] == ["B T C go up"]
+    await release_all(spawn)
+    await settle(n)

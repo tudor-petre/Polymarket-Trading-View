@@ -19,21 +19,26 @@ NETWORK_MODULES = ("view.exchange", "view.feeds", "view.bookfeed", "view.markets
 
 
 async def test_test_alerts_plays_the_live_sequence(cfg) -> None:
-    """1. pre-render all 28 phrases; 2. one price alert per level, rotating coin and side
+    """1. pre-render all 37 phrases; 2. one price alert per level, rotating coin and side
     (phrase from its file, THEN the level sound, plus a notification with the ask);
-    3. each clock alert (clock sound, then its message from its file)."""
+    3. each clock alert (clock sound, then its message from its file); 4. every GO phrase
+    (each coin Up then Down, from its file, THEN the GO sound)."""
     spawn = FakeSpawn()
     assert await run_test_alerts(cfg, voice=True, spawn=spawn, pause_s=0) == 0
-    assert len(spawn.renders()) == 29 and {r[2] for r in spawn.renders()} == {"260"}
+    assert len(spawn.renders()) == 37 and {r[2] for r in spawn.renders()} == {"260"}
     assert spawn.heard() == [
         "btc_up_88", "Tink",                                     # "B T C up 88", then its sound
         "eth_down_91", "Glass",                                  # "eth down 91"
         "sol_up_96", "Hero",                                     # "sol up 96"
         "Ping", "clock_0", "Ping", "clock_120", "Ping", "clock_160", "Ping", "clock_210", "Ping", "clock_240",
+        "go_btc_up", "Submarine", "go_btc_down", "Submarine", "go_eth_up", "Submarine", "go_eth_down", "Submarine",
+        "go_sol_up", "Submarine", "go_sol_down", "Submarine", "go_xrp_up", "Submarine", "go_xrp_down", "Submarine",
     ]
     assert spawn.spoken() == []                                  # everything came from pre-rendered files
     notes = [a[-2:] for a in spawn.argvs(OSASCRIPT)]
     assert notes[:3] == [("ask 0.89", "BTC Up 88"), ("ask 0.92", "ETH Down 91"), ("ask 0.97", "SOL Up 96")]
+    assert notes[-1] == ("z 3.1 · ask 0.91", "XRP Down GO")
+    assert len(notes) == 3 + 5 + 8
     renders_dir = {Path(r[4]).parent for r in spawn.renders()}
     assert len(renders_dir) == 1 and not next(iter(renders_dir)).exists()    # temp folder deleted at the end
 
@@ -42,8 +47,8 @@ async def test_test_alerts_without_voice(cfg) -> None:
     spawn = FakeSpawn()
     await run_test_alerts(cfg, voice=False, spawn=spawn, pause_s=0)
     assert spawn.argvs(SAY) == []                                # no rendering, no speech
-    assert spawn.heard() == ["Tink", "Glass", "Hero", "Ping", "Ping", "Ping", "Ping", "Ping"]
-    assert len(spawn.argvs(OSASCRIPT)) == 3 + 5
+    assert spawn.heard() == ["Tink", "Glass", "Hero", "Ping", "Ping", "Ping", "Ping", "Ping"] + ["Submarine"] * 8
+    assert len(spawn.argvs(OSASCRIPT)) == 3 + 5 + 8
 
 
 def test_test_alerts_imports_nothing_network_related() -> None:
@@ -93,3 +98,16 @@ def test_run_live_pushes_after_each_tick() -> None:
     assert body.index("server = PageServer(") < body.index("app.on_snapshot = server.push") < body.index("await app.run()")
     server_src = (REPO / "view" / "server.py").read_text(encoding="utf-8")
     assert "_push_loop" not in server_src and "create_task" not in server_src
+
+
+
+async def test_test_alerts_plays_fading_phrases_only_when_enabled(cfg) -> None:
+    from dataclasses import replace
+
+    on = replace(cfg, strategy=replace(cfg.strategy, alert_fading=True))
+    spawn = FakeSpawn()
+    await run_test_alerts(on, voice=True, spawn=spawn, pause_s=0)
+    assert len(spawn.renders()) == 45
+    heard = spawn.heard()
+    assert heard[-8:] == ["fading_btc_up", "fading_btc_down", "fading_eth_up", "fading_eth_down",
+                          "fading_sol_up", "fading_sol_down", "fading_xrp_up", "fading_xrp_down"]   # no sound after fading

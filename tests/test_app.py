@@ -90,12 +90,20 @@ class FakeNotifier:
     def __init__(self) -> None:
         self.levels: list = []
         self.clocks: list = []
+        self.gos: list = []
+        self.fadings: list = []
 
     def level_alert(self, ev) -> None:
         self.levels.append(ev.message)
 
     def clock_alert(self, ev) -> None:
         self.clocks.append(ev.say)
+
+    def go_alert(self, ev) -> None:
+        self.gos.append(ev.message)
+
+    def fading_alert(self, ev) -> None:
+        self.fadings.append(ev.message)
 
 
 def make_app(cfg, client, *, now_ms=None, loop_time=None):
@@ -776,3 +784,72 @@ def test_no_push_hook_by_default(cfg) -> None:
     assert app.on_snapshot is None
     app.tick(W + 3_000)                                         # no error without a page server
     assert app.snapshot_data["now_ms"] == W + 3_000
+
+
+
+# ------------------------------------------------------------------ GO alerts
+
+
+def _go_app(cfg, *, fading: bool = False):
+    from dataclasses import replace
+
+    if fading:
+        cfg = replace(cfg, strategy=replace(cfg.strategy, alert_fading=True))
+    app = ready_app(cfg)
+    _feed_seconds(app, W - 200_000, 200, prices=BTC_UP)        # sigma history before the window
+    return app
+
+
+def _book(app, ask: str | None, t: int) -> None:
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = None if ask is None else _top(slug, "0.80", ask, t)
+
+
+def test_go_alert_fires_once_and_becomes_the_latest_alert(cfg) -> None:
+    app = _go_app(cfg)
+    _book(app, "0.99", W)
+    _feed_seconds(app, W + 1_000, 2, prices=BTC_UP)            # WATCH (ask too high): the baseline
+    assert app.notifier.gos == []
+    _book(app, "0.90", W + 3_000)
+    _feed_seconds(app, W + 3_000, 3, prices=BTC_UP)            # GO, then still GO
+    assert app.notifier.gos == ["BTC Up GO"]
+    latest = app.snapshot_data["latest_price_alert"]
+    assert (latest["kind"], latest["coin"], latest["side"], latest["ask_c"]) == ("go", "BTC", "Up", "90")
+    assert latest["z"] is not None and latest["in_current_window"] and latest["next_level"] is None
+    assert app.snapshot_data["alerts"][0]["kind"] == "go"
+
+
+def test_go_already_on_at_startup_is_silent(cfg) -> None:
+    app = _go_app(cfg)
+    _book(app, "0.90", W)
+    _feed_seconds(app, W + 1_000, 3, prices=BTC_UP)
+    assert app.snapshot_data["coins"][0]["strategy"]["state"] == "GO"
+    assert app.notifier.gos == [] and app.snapshot_data["latest_price_alert"] is None
+
+
+def test_go_right_after_a_reconnect_is_silent_and_does_not_return(cfg) -> None:
+    app = _go_app(cfg)
+    _book(app, "0.99", W)
+    _feed_seconds(app, W + 1_000, 2, prices=BTC_UP)            # baseline (WATCH) at connects 0
+    app.books.connects += 1                                    # the markets WebSocket reconnected ...
+    _book(app, "0.90", W + 3_000)
+    _feed_seconds(app, W + 3_000, 2, prices=BTC_UP)            # ... and the coin is GO at once: silent
+    _book(app, "0.99", W + 5_000)
+    _feed_seconds(app, W + 5_000, 2, prices=BTC_UP)            # drops (WATCH) ...
+    _book(app, "0.90", W + 7_000)
+    _feed_seconds(app, W + 7_000, 2, prices=BTC_UP)            # ... and returns: still silent
+    assert app.notifier.gos == []
+
+
+def test_fading_is_off_by_default_and_fires_when_on(cfg) -> None:
+    for fading, expected in ((False, []), (True, ["BTC Up fading"])):
+        app = _go_app(cfg, fading=fading)
+        _book(app, "0.99", W)
+        _feed_seconds(app, W + 1_000, 1, prices=BTC_UP)
+        _book(app, "0.90", W + 2_000)
+        _feed_seconds(app, W + 2_000, 1, prices=BTC_UP)        # GO
+        _feed_seconds(app, W + 3_000, 1, prices={"BTC": ("58211.20", "58211.25")})   # lead ~0: z far below 2.3
+        assert app.notifier.gos == ["BTC Up GO"] and app.notifier.fadings == expected
+        kinds = [a["kind"] for a in app.snapshot_data["alerts"]]
+        assert kinds.count("fading") == len(expected)
+        assert app.snapshot_data["latest_price_alert"]["kind"] == "go"   # fading never replaces the card

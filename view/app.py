@@ -33,13 +33,14 @@ from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 
-from view.alerts import DOWN, UP, ClockState, SideObservation, update_clock, update_levels
+from view.alerts import (DOWN, GO_KIND, UP, ClockState, GoEvent, GoState, SideObservation, update_clock, update_go,
+                         update_levels)
 from view.config import Config
 from view.exchange import LIVE, ExchangeError, ListRepeatRefused, PolymarketReader
 from view.markets import Anomaly, Window, book_sides, discover, measure_clock_offset, refresh
 from view.numbers import to_decimal
 from view.risk import RiskState, add_sample, assess
-from view.strategy import SpotBuffer, StrategyState, add_spot, evaluate, slot_summary
+from view.strategy import SpotBuffer, StrategyState, add_spot, evaluate, slot_summary, z_text
 from view.state import (
     BOOK_CLOCK_SKEW,
     BOOK_CLOCK_UNCHECKED,
@@ -89,6 +90,7 @@ class App:
         self.risk_states: dict[str, RiskState] = {}       # per coin: this window's 1 s Up-mid samples
         self.spot_buffers: dict[str, SpotBuffer] = {}     # per coin: 1 s spot composite samples (spans windows)
         self.strategy_states: dict[str, StrategyState] = {}   # per coin: this window's strategy state
+        self.go_states: dict[str, GoState] = {}           # per coin: GO / fading alerts done this window
         self.clock_state = ClockState()
         self.alert_log: deque[AlertLine] = deque(maxlen=MAX_ALERTS)
         self.latest_price: AlertLine | None = None       # latest ANNOUNCED price alert (never a baseline)
@@ -300,6 +302,20 @@ class App:
             self.alert_log.append(line)
             self.latest_price = line
 
+    def _go_alert(self, ev: GoEvent, now: int) -> None:
+        """Announce a GO (it becomes the latest alert) or a fading GO (Recent list only)."""
+        z = "–" if ev.z is None else z_text(ev.z)
+        if ev.kind == GO_KIND:
+            self.notifier.go_alert(ev)
+            text = f"{ev.message} (z {z}, ask {'–' if ev.ask is None else format(ev.ask, 'f')})"
+        else:
+            self.notifier.fading_alert(ev)
+            text = f"{ev.message} (z {z})"
+        line = AlertLine(now, ev.kind, text, ev.window_open_ms, coin=ev.coin, side=ev.side, ask=ev.ask, z=ev.z)
+        self.alert_log.append(line)
+        if ev.kind == GO_KIND:
+            self.latest_price = line
+
     def levels_hit(self, open_ms: int) -> dict[str, dict[str, frozenset]]:
         """Levels done in the window opening at ``open_ms``, per coin and side, read straight
         from the alert rules' state (silent baseline fires included; nothing recomputed)."""
@@ -380,6 +396,18 @@ class App:
                 up_ask=to_decimal(sides.up_ask) if sides and sides.up_ask else None,
                 down_ask=to_decimal(sides.down_ask) if sides and sides.down_ask else None, cfg=sc)
         slot = slot_summary([(asset, strategies.get(asset)) for asset in self.cfg.assets])
+
+        # GO alerts: once per (window, coin, side), silent baseline at start / after a reconnect
+        for asset in self.cfg.assets:
+            w = cur.get(asset)
+            if w is None:
+                self.go_states.pop(asset, None)
+                continue
+            self.go_states[asset], go_events = update_go(
+                self.go_states.get(asset), coin=asset, window_open_ms=w.open_ms, assessment=strategies.get(asset),
+                connects=self.books.connects, z_hold=sc.z_hold, fading=sc.alert_fading)
+            for ev in go_events:
+                self._go_alert(ev, now)
 
         # snapshot
         coins = []

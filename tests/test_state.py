@@ -205,9 +205,9 @@ def test_alert_entries_are_structured(cfg, window) -> None:
     clock_line = AlertLine(NOW - 1000, "clock", "Risk window", W, at_s=120)
     s = snap(cfg, [coin(window)], alerts=[clock_line, price_line()])
     assert s["alerts"] == [
-        {"t_ms": NOW, "kind": "price", "text": "SOL Up 91 (ask 0.92)", "window_open_ms": W, "coin": "SOL",
-         "side": "Up", "level": "0.91", "label": "91", "ask": "0.92", "ask_c": "92"},
-        {"t_ms": NOW - 1000, "kind": "clock", "text": "Risk window", "window_open_ms": W, "at_s": 120},
+        {"t_ms": NOW, "kind": "price", "text": "SOL Up 91 (ask 0.92)", "window_open_ms": W, "z": None,
+         "coin": "SOL", "side": "Up", "level": "0.91", "label": "91", "ask": "0.92", "ask_c": "92"},
+        {"t_ms": NOW - 1000, "kind": "clock", "text": "Risk window", "window_open_ms": W, "z": None, "at_s": 120},
     ]
 
 
@@ -285,3 +285,28 @@ def test_slot_and_strategy_cfg_blocks(cfg, window) -> None:
                                  "ask_max_c": "98", "stake_usd": "5"}
     assert floats_in(s) == [] and json.loads(json.dumps(s)) == s
     assert snap(cfg, [coin(window)])["slot"] == {"go": [], "same_direction": []}
+
+
+# ------------------------------------------------------------------ GO alert lines
+
+
+def go_line(kind="go", side="Up", z="3.14", ask="0.91", window=W) -> AlertLine:
+    D = Decimal
+    return AlertLine(NOW, kind, f"BTC {side} {'GO' if kind == 'go' else 'fading'}", window, coin="BTC", side=side,
+                     ask=None if ask is None else D(ask), z=D(z))
+
+
+def test_go_and_fading_alert_views(cfg, window) -> None:
+    s = snap(cfg, [coin(window)], alerts=[go_line("fading", z="2.12", ask=None), go_line()])
+    assert s["alerts"][0] == {"t_ms": NOW, "kind": "go", "text": "BTC Up GO", "window_open_ms": W, "z": "3.1",
+                              "coin": "BTC", "side": "Up", "level": None, "label": None, "ask": "0.91", "ask_c": "91"}
+    assert s["alerts"][1]["kind"] == "fading" and s["alerts"][1]["z"] == "2.1" and s["alerts"][1]["ask"] is None
+    assert floats_in(s) == [] and json.loads(json.dumps(s)) == s
+
+
+def test_latest_alert_can_be_a_go_with_no_next_level(cfg, window) -> None:
+    s = build_snapshot(cfg, now_ms=NOW, coins=[coin(window)], book_state=BOOK_CONNECTED, spot_connected={},
+                       clock=ClockInfo(None, None), alerts=[], latest_price=go_line(side="Down", window=NOW - NOW % 300_000))
+    la = s["latest_price_alert"]
+    assert (la["kind"], la["side"], la["z"], la["ask_c"], la["next_level"], la["in_current_window"]) == \
+        ("go", "Down", "3.1", "91", None, True)
