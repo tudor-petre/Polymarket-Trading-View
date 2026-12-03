@@ -107,6 +107,7 @@ requirements.txt   # pinned
 - States, first match wins: NO DATA (no P0, spot stale, < 120 returns, leading ask stale) → GO held (latched, z ≥ z_hold, ask in band, tau ≥ 20) → NO (tau < 20) → NO (ask in avoid band [0.80, 0.85)) → NO DATA (sd 0) → NO (z < 2.0) → GO (z ≥ 2.5, ask in [0.85, 0.98]) → WATCH (z ≥ 2.5, ask out of band) → WATCH (2.0 ≤ z < 2.5). NO DATA and a leader flip drop the latch.
 - Trend: z now vs `trend_lookback_s` ago, from the current leader's side. don't_add: this side was GO earlier this window and z is now below its first-GO z. All but the spot buffer resets each window.
 - `stake_usd` is display text only; nothing sizes, places or tracks a trade. The page cannot see positions, so the slot panel only warns.
+- **Known issue (live test 2026-12-02, one quiet 5-minute stretch):** the spot composite has many exactly-zero 1 s returns (SOL ~76%, BTC/ETH/XRP 30–45%), while sigma stayed in 0.5–0.7 bps (the thresholds were calibrated on Binance 1 s data, typical sigma 0.5–1.0). Check the calibration against the step 5 CSV logs before changing the formula, the thresholds or the feeds.
 
 ## How to work in this repo
 - Plan mode for anything non-trivial. One chunk per branch; one reviewed commit per step.

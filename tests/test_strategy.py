@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from view.strategy import (BPS, DOWN, GO, NO, NO_DATA, TREND_DOWN, TREND_UP, UP, WATCH, Assessment, StrategyState,
-                           effective_sd, evaluate, lead_bps_up, leading_side, returns_bps, sample_stdev, sigma_bps,
-                           z_score, z_text)
+from view.strategy import (BPS, DOWN, GO, NO, NO_DATA, TREND_DOWN, TREND_UP, UP, WATCH, Assessment, SpotBuffer,
+                           StrategyState, add_spot, effective_sd, evaluate, lead_bps_up, leading_side, returns_bps,
+                           sample_stdev, sigma_bps, slot_summary, z_score, z_text)
 
 D = Decimal
 CTX = Context(prec=28)
@@ -292,6 +292,65 @@ def test_everything_but_the_spot_buffer_resets_each_window(scfg) -> None:
     assert not a.dont_add and a.trend is None
     assert st.first_go_z == () and len(st.z_hist) == 1
     assert a.history_s >= scfg.min_sigma_history_s                       # sigma history carried over
+
+
+# ------------------------------------------------------------------ spot buffer
+
+
+def test_add_spot_keeps_one_sample_per_second_the_first_seen() -> None:
+    b = None
+    for ms, price in [(1_000, "1"), (1_250, "2"), (1_999, "3"), (2_000, "4"), (2_500, "5")]:
+        b = add_spot(b, now_ms=W + ms, spot=D(price), keep_s=300)
+    assert [p for _, p in b.samples] == [D("1"), D("4")]
+
+
+def test_add_spot_none_or_bad_price_records_a_gap() -> None:
+    b = add_spot(None, now_ms=W + 1_000, spot=D("1"), keep_s=300)
+    b = add_spot(b, now_ms=W + 2_000, spot=None, keep_s=300)
+    b = add_spot(b, now_ms=W + 3_000, spot=D("0"), keep_s=300)
+    b = add_spot(b, now_ms=W + 4_000, spot=D("2"), keep_s=300)
+    assert [s - W // 1000 for s, _ in b.samples] == [1, 4]
+    assert add_spot(None, now_ms=W, spot=None, keep_s=300) == SpotBuffer()
+
+
+def test_add_spot_keeps_lookback_plus_one_seconds_across_windows() -> None:
+    b = None
+    for i in range(400):                                          # 400 s, crossing a window boundary
+        b = add_spot(b, now_ms=W + 200_000 + i * 1000, spot=D("100") + i, keep_s=300)
+    assert len(b.samples) == 302                                  # keep_s + 1 seconds back, plus now
+    _, n = sigma_bps(b.samples, now_s=b.samples[-1][0], lookback_s=300)
+    assert n == 300
+
+
+# ------------------------------------------------------------------ slot summary
+
+
+def a_go(side: str, z: str) -> Assessment:
+    return Assessment(GO, "", side=side, z=D(z))
+
+
+def test_slot_summary_with_no_or_one_go() -> None:
+    assert slot_summary([("BTC", None), ("ETH", Assessment(WATCH, "", side=UP, z=D("2.2")))]) == \
+        {"go": [], "same_direction": []}
+    assert slot_summary([("BTC", a_go(UP, "2.6")), ("ETH", None)]) == \
+        {"go": [{"coin": "BTC", "side": UP, "z": D("2.6")}], "same_direction": []}
+
+
+def test_slot_summary_best_is_the_highest_exact_z() -> None:
+    s = slot_summary([("BTC", a_go(UP, "2.71")), ("ETH", a_go(UP, "2.79")), ("SOL", a_go(DOWN, "3"))])
+    assert [g["coin"] for g in s["go"]] == ["SOL", "ETH", "BTC"]
+    assert s["same_direction"] == [{"side": UP, "count": 2, "best_coin": "ETH", "best_z": D("2.79")}]
+    assert z_text(D("2.71")) == z_text(D("2.79")) == "2.7"       # same text, still the right best
+
+
+def test_slot_summary_opposite_directions_are_not_a_warning() -> None:
+    s = slot_summary([("BTC", a_go(UP, "2.6")), ("ETH", a_go(DOWN, "2.6"))])
+    assert len(s["go"]) == 2 and s["same_direction"] == []
+
+
+def test_slot_summary_exact_tie_goes_to_config_order() -> None:
+    s = slot_summary([("BTC", a_go(DOWN, "2.6")), ("ETH", a_go(DOWN, "2.6")), ("XRP", a_go(DOWN, "2.6"))])
+    assert s["same_direction"][0]["best_coin"] == "BTC" and s["same_direction"][0]["count"] == 3
 
 
 # ------------------------------------------------------------------ purity, no floats

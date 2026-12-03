@@ -22,6 +22,7 @@ from view.state import (
     build_snapshot,
     leader,
 )
+from view.strategy import GO, NO_DATA, UP, Assessment, slot_summary
 from tests.conftest import load_fixture
 
 W = 1_795_209_600_000
@@ -247,3 +248,40 @@ def test_new_fields_are_plain_json_without_floats(cfg, window) -> None:
 
 def test_alert_view_for_unknown_kind_is_a_clock_shape() -> None:
     assert alert_view(AlertLine(1, "clock", "x"))["at_s"] is None
+
+
+# ------------------------------------------------------------------ strategy indicator
+
+
+def go_assessment(z="2.79") -> Assessment:
+    D = Decimal
+    return Assessment(GO, "z 2.7, ask 91¢", side=UP, z=D(z), lead_bps=D("6.687"), sigma_bps=D("0.8123"),
+                      sd=D("2.4"), tau_s=D("150"), ask=D("0.91"), trend="up", dont_add=True, history_s=299)
+
+
+def test_strategy_block_is_plain_text(cfg, window) -> None:
+    s = snap(cfg, [coin(window, strategy=go_assessment())])
+    assert s["coins"][0]["strategy"] == {
+        "state": "GO", "side": "Up", "z": "2.7", "trend": "up", "reason": "z 2.7, ask 91¢", "dont_add": True,
+        "ask_c": "91", "lead_bps": "6.69", "sigma_bps": "0.81", "history_s": 299}
+    assert floats_in(s) == [] and json.loads(json.dumps(s)) == s
+
+
+def test_strategy_block_with_no_data_or_no_window(cfg, window) -> None:
+    s = snap(cfg, [coin(window, strategy=Assessment(NO_DATA, "spot stale"))])
+    b = s["coins"][0]["strategy"]
+    assert (b["state"], b["z"], b["ask_c"], b["lead_bps"], b["dont_add"]) == ("NO DATA", None, None, None, False)
+    assert snap(cfg, [coin(window)])["coins"][0]["strategy"] is None
+    assert snap(cfg, [coin(None, strategy=go_assessment())])["coins"][0]["strategy"] is None
+
+
+def test_slot_and_strategy_cfg_blocks(cfg, window) -> None:
+    slot = slot_summary([("BTC", go_assessment("2.71")), ("ETH", go_assessment("2.79"))])
+    s = build_snapshot(cfg, now_ms=NOW, coins=[coin(window)], book_state=BOOK_CONNECTED, spot_connected={},
+                       clock=ClockInfo(None, None), alerts=(), slot=slot)
+    assert s["slot"] == {"go": [{"coin": "ETH", "side": "Up", "z": "2.7"}, {"coin": "BTC", "side": "Up", "z": "2.7"}],
+                         "same_direction": [{"side": "Up", "count": 2, "best_coin": "ETH", "best_z": "2.7"}]}
+    assert s["strategy_cfg"] == {"z_go": "2.5", "z_hold": "2.3", "z_watch": "2.0", "ask_min_c": "85",
+                                 "ask_max_c": "98", "stake_usd": "5"}
+    assert floats_in(s) == [] and json.loads(json.dumps(s)) == s
+    assert snap(cfg, [coin(window)])["slot"] == {"go": [], "same_direction": []}

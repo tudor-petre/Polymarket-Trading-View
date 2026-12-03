@@ -17,6 +17,7 @@ from view.config import Config
 from view.exchange import BookTop
 from view.markets import Window, book_sides
 from view.risk import Risk, risk_pct
+from view.strategy import Assessment, z_text
 from view.numbers import quantize, to_decimal
 
 WINDOW_MS = 300_000
@@ -44,6 +45,7 @@ class CoinInput:
     spot_recv_ms: int | None         # newest venue quote time among those
     ptb_given_up: bool = False       # price to beat still missing after give_up_s
     risk: Risk | None = None         # risk indicator for this window (view/risk.py)
+    strategy: Assessment | None = None   # strategy indicator for this window (view/strategy.py)
 
 
 @dataclass(frozen=True)
@@ -123,6 +125,26 @@ def latest_price_view(a: AlertLine | None, levels: Sequence[Decimal], open_ms: i
             "in_current_window": a.window_open_ms == open_ms}
 
 
+def _bps_text(v: Decimal | None) -> str | None:
+    return None if v is None else format(quantize(v, 2), "f")
+
+
+def strategy_view(a: Assessment | None) -> dict | None:
+    """The coin card's strategy badge: text and plain JSON only (z cut to 1 decimal)."""
+    if a is None:
+        return None
+    return {"state": a.state, "side": a.side, "z": None if a.z is None else z_text(a.z), "trend": a.trend,
+            "reason": a.reason, "dont_add": a.dont_add, "ask_c": cents(a.ask), "lead_bps": _bps_text(a.lead_bps),
+            "sigma_bps": _bps_text(a.sigma_bps), "history_s": a.history_s}
+
+
+def slot_view(slot: Mapping | None) -> dict:
+    """view/strategy.slot_summary with its exact z values turned into text."""
+    slot = slot or {"go": [], "same_direction": []}
+    return {"go": [{**g, "z": z_text(g["z"])} for g in slot["go"]],
+            "same_direction": [{**s, "best_z": z_text(s["best_z"])} for s in slot["same_direction"]]}
+
+
 def coin_view(c: CoinInput, now_ms: int, book_state: str) -> dict:
     w = c.window
     d = w.price_decimals if w is not None else None
@@ -142,6 +164,7 @@ def coin_view(c: CoinInput, now_ms: int, book_state: str) -> dict:
         "risk": {"level": c.risk.level if c.risk and w else None,
                  "risk_pct": risk_pct(c.risk.risk) if c.risk and w else None,
                  "samples": c.risk.samples if c.risk and w else 0},
+        "strategy": strategy_view(c.strategy) if w is not None else None,
     }
     if c.book is not None and w is not None:              # no window: never show prices, whatever arrived
         s = book_sides(c.book)
@@ -165,15 +188,18 @@ def coin_view(c: CoinInput, now_ms: int, book_state: str) -> dict:
 def build_snapshot(cfg: Config, *, now_ms: int, coins: Sequence[CoinInput], book_state: str,
                    spot_connected: dict[str, bool], clock: ClockInfo, alerts: Iterable[AlertLine],
                    levels_hit: Mapping[str, Mapping[str, Iterable[Decimal]]] | None = None,
-                   latest_price: AlertLine | None = None, voice_on: bool = False) -> dict:
+                   latest_price: AlertLine | None = None, voice_on: bool = False,
+                   slot: Mapping | None = None) -> dict:
     """``levels_hit``: per coin and side, the levels done in the CURRENT window, read from the
     alert rules' own state (silent baseline fires included). ``latest_price``: the latest
-    ANNOUNCED price alert (never a clock alert, never a silent baseline)."""
+    ANNOUNCED price alert (never a clock alert, never a silent baseline). ``slot``: the
+    strategy slot summary (view/strategy.slot_summary)."""
     open_ms = now_ms - now_ms % WINDOW_MS
     off = clock.offset_ms
     limit_ms = int(cfg.book_ws.max_clock_offset_s * 1000)
     level_prices = [lv.price for lv in cfg.alerts.levels]
     hit = levels_hit or {}
+    sc = cfg.strategy
     return {
         "levels": [{"price": format(p, "f"), "label": level_label(p)} for p in level_prices],
         "levels_hit": {coin: {side: sorted(format(p, "f") for p in hit.get(coin, {}).get(side, ()))
@@ -191,4 +217,8 @@ def build_snapshot(cfg: Config, *, now_ms: int, coins: Sequence[CoinInput], book
                   "show": off is not None and abs(off) >= CLOCK_SHOW_MIN_MS,
                   "skew": off is not None and abs(off) > limit_ms},
         "alerts": [alert_view(a) for a in list(alerts)[-MAX_ALERTS:]][::-1],
+        "slot": slot_view(slot),
+        "strategy_cfg": {"z_go": format(sc.z_go, "f"), "z_hold": format(sc.z_hold, "f"),
+                         "z_watch": format(sc.z_watch, "f"), "ask_min_c": cents(sc.ask_min),
+                         "ask_max_c": cents(sc.ask_max), "stake_usd": format(sc.stake_usd, "f")},
     }

@@ -664,3 +664,82 @@ def test_risk_indicator_resets_at_the_new_window(cfg) -> None:
     app.books.fresh[nxt] = _top(nxt, "0.50", "0.52", W + 300_500)
     app.tick(W + 300_500)
     assert app.snapshot_data["coins"][0]["risk"] == {"level": None, "risk_pct": None, "samples": 1}
+
+
+# ------------------------------------------------------------------ strategy indicator
+
+
+def _spot_rows(asset: str, price: str, now: int) -> list[SpotSample]:
+    return [SpotSample("coinbase", asset, price, price, price, now, now)]
+
+
+def _feed_seconds(app, start_ms: int, seconds: int, *, prices: dict[str, tuple[str, str]], ticks_per_s: int = 1):
+    """One tick (or more) per second; each coin's spot alternates between its two prices."""
+    for i in range(seconds):
+        for q in range(ticks_per_s):
+            now = start_ms + i * 1000 + q * (1000 // ticks_per_s)
+            app.spots.rows = [r for a, (p0, p1) in prices.items() for r in _spot_rows(a, (p0, p1)[i % 2], now)]
+            app.tick(now)
+
+
+BTC_UP = {"BTC": ("58300.00", "58300.10")}                     # ~15 bps above the price to beat, sigma tiny
+
+
+def test_strategy_needs_120_s_of_spot_history(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.88", "0.90", W)
+    _feed_seconds(app, W + 1_000, 60, prices=BTC_UP)
+    st = app.snapshot_data["coins"][0]["strategy"]
+    assert st["state"] == "NO DATA" and st["reason"] == "sigma history 59/120 s"
+    assert app.snapshot_data["slot"] == {"go": [], "same_direction": []}
+
+
+def test_spot_buffer_samples_before_the_window_and_go_reaches_the_slot(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.88", "0.90", W)
+    _feed_seconds(app, W - 200_000, 200, prices=BTC_UP)         # no current window yet: buffer only
+    assert "BTC" not in app.strategy_states and len(app.spot_buffers["BTC"].samples) == 200
+    assert app.snapshot_data["coins"][0]["strategy"] is None
+    _feed_seconds(app, W + 1_000, 5, prices=BTC_UP, ticks_per_s=4)
+    assert len(app.spot_buffers["BTC"].samples) == 205              # 4 ticks per second, 1 sample each
+    st = app.snapshot_data["coins"][0]["strategy"]
+    assert (st["state"], st["side"], st["ask_c"]) == ("GO", "Up", "90")
+    assert app.snapshot_data["slot"]["go"][0]["coin"] == "BTC"
+
+
+def test_stale_book_is_no_data(cfg) -> None:
+    app = ready_app(cfg)
+    _feed_seconds(app, W - 200_000, 200, prices=BTC_UP)
+    _feed_seconds(app, W + 1_000, 2, prices=BTC_UP)                 # no fresh book at all
+    st = app.snapshot_data["coins"][0]["strategy"]
+    assert (st["state"], st["reason"]) == ("NO DATA", "book stale")
+
+
+def test_spot_buffer_survives_the_window_change_state_does_not(cfg) -> None:
+    app = ready_app(cfg)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.88", "0.90", W)
+    _feed_seconds(app, W + 100_000, 199, prices=BTC_UP)
+    assert app.strategy_states["BTC"].first_go_z
+    n = len(app.spot_buffers["BTC"].samples)
+    app.windows["BTC"][W + 300_000] = window_from_market(parse_market(market("BTC", W + 300_000, "58211.20")), cfg)[0]
+    _feed_seconds(app, W + 300_000, 1, prices=BTC_UP)
+    assert len(app.spot_buffers["BTC"].samples) == n + 1          # kept across the boundary (still < 301)
+    assert app.strategy_states["BTC"].window_open_ms == W + 300_000
+    assert app.strategy_states["BTC"].first_go_z == ()
+    assert app.snapshot_data["coins"][0]["strategy"]["reason"] == "book stale"   # next window's book not fresh
+
+
+def test_two_coins_go_up_make_one_bet_with_the_best(cfg) -> None:
+    app = ready_app(cfg)
+    app.track([window_from_market(parse_market(market("ETH", W, "3000.00")), cfg)[0]])
+    for asset in ("BTC", "ETH"):
+        slug = f"{asset.lower()}-{W}"
+        app.books.fresh[slug] = _top(slug, "0.88", "0.90", W)
+    prices = {**BTC_UP, "ETH": ("3000.60", "3000.61")}              # ETH ~2 bps up, more noise: lower z
+    _feed_seconds(app, W - 200_000, 330, prices=prices)
+    slot = app.snapshot_data["slot"]
+    assert [g["coin"] for g in slot["go"]] == ["BTC", "ETH"]
+    assert slot["same_direction"] == [{"side": "Up", "count": 2, "best_coin": "BTC", "best_z": slot["go"][0]["z"]}]

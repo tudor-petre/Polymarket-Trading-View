@@ -240,3 +240,43 @@ def evaluate(prev: StrategyState | None, *, now_ms: int, window_open_ms: int, wi
     new = StrategyState(window_open_ms, side if state == GO else None, tuple(sorted(first.items())), hist)
     return new, Assessment(state, reason, side=side, z=z, lead_bps=lead, sigma_bps=sigma, sd=sd, tau_s=tau,
                            ask=ask, trend=trend, dont_add=dont_add, history_s=n)
+
+
+# ------------------------------------------------------------------ spot buffer
+
+
+@dataclass(frozen=True)
+class SpotBuffer:
+    """1 s samples of one coin's spot composite, oldest first. Spans windows: never reset."""
+
+    samples: tuple[tuple[int, Decimal], ...] = ()
+
+
+def add_spot(buf: SpotBuffer | None, *, now_ms: int, spot: Decimal | None, keep_s: int) -> SpotBuffer:
+    """Record at most one sample per epoch second (the first one seen). ``None`` (stale
+    composite) records nothing: a gap. Keeps ``keep_s + 1`` seconds, so the oldest return
+    inside a ``keep_s`` lookback still has its starting sample."""
+    buf = buf if buf is not None else SpotBuffer()
+    second = now_ms // 1000
+    if spot is None or spot <= 0 or (buf.samples and buf.samples[-1][0] >= second):
+        return buf
+    oldest = second - keep_s - 1
+    return SpotBuffer(tuple(s for s in buf.samples if s[0] >= oldest) + ((second, spot),))
+
+
+# ------------------------------------------------------------------ slot summary
+
+
+def slot_summary(items: Sequence[tuple[str, Assessment | None]]) -> dict:
+    """Which coins are GO, and where several share a direction (one bet per direction per
+    slot), the best = highest EXACT z; an exact tie goes to the earlier coin in ``items``.
+    z stays Decimal here; the snapshot turns it into text."""
+    go = [(coin, a) for coin, a in items if a is not None and a.state == GO and a.z is not None]
+    order = {coin: i for i, (coin, _) in enumerate(items)}
+    go.sort(key=lambda ca: (-ca[1].z, order[ca[0]]))
+    same = []
+    for side in (UP, DOWN):
+        mine = [(c, a) for c, a in go if a.side == side]
+        if len(mine) >= 2:
+            same.append({"side": side, "count": len(mine), "best_coin": mine[0][0], "best_z": mine[0][1].z})
+    return {"go": [{"coin": c, "side": a.side, "z": a.z} for c, a in go], "same_direction": same}

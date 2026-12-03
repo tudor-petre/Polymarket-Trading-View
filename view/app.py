@@ -14,7 +14,8 @@ Loops (each restarted after an unexpected error, never crashing the app):
   a passing check (fails closed); a failed or skewed check is retried every
   ``CLOCK_RECHECK_S``.
 - tick (``TICK_HZ``): subscribes current + next windows, samples books and spot, runs
-  the pure alert rules, sends alerts to the notifier, rebuilds the snapshot.
+  the pure alert rules and the strategy indicator, sends alerts to the notifier,
+  rebuilds the snapshot.
 - price levels are ALSO checked on every book update (``on_book``, called by the book
   feed), so a crossing is heard without waiting for the tick. Both paths share one state.
 
@@ -38,6 +39,7 @@ from view.exchange import LIVE, ExchangeError, ListRepeatRefused, PolymarketRead
 from view.markets import Anomaly, Window, book_sides, discover, measure_clock_offset, refresh
 from view.numbers import to_decimal
 from view.risk import RiskState, add_sample, assess
+from view.strategy import SpotBuffer, StrategyState, add_spot, evaluate, slot_summary
 from view.state import (
     BOOK_CLOCK_SKEW,
     BOOK_CLOCK_UNCHECKED,
@@ -85,6 +87,8 @@ class App:
         self.windows: dict[str, dict[int, Window]] = {a: {} for a in cfg.assets}
         self.level_states: dict = {}
         self.risk_states: dict[str, RiskState] = {}       # per coin: this window's 1 s Up-mid samples
+        self.spot_buffers: dict[str, SpotBuffer] = {}     # per coin: 1 s spot composite samples (spans windows)
+        self.strategy_states: dict[str, StrategyState] = {}   # per coin: this window's strategy state
         self.clock_state = ClockState()
         self.alert_log: deque[AlertLine] = deque(maxlen=MAX_ALERTS)
         self.latest_price: AlertLine | None = None       # latest ANNOUNCED price alert (never a baseline)
@@ -352,6 +356,30 @@ class App:
             risks[asset] = assess(self.risk_states[asset], now_ms=now, lookback_s=ri.lookback_s,
                                   low_min=ri.low_min, medium_min=ri.medium_min, min_samples=ri.min_samples)
 
+        # strategy indicator: the spot buffer samples every coin once per second (even with no
+        # window, so sigma history survives maintenance); the state machine runs per window.
+        sc = self.cfg.strategy
+        spots = {asset: self.spots.composite_mid(rows, asset) for asset in self.cfg.assets}
+        strategies = {}
+        for asset in self.cfg.assets:
+            spot = to_decimal(spots[asset]) if spots[asset] is not None else None
+            self.spot_buffers[asset] = add_spot(self.spot_buffers.get(asset), now_ms=now, spot=spot,
+                                                keep_s=sc.sigma_lookback_s)
+            w = cur.get(asset)
+            if w is None:
+                self.strategy_states.pop(asset, None)
+                continue
+            top = fresh.get(w.slug)
+            sides = book_sides(top) if top is not None else None
+            self.strategy_states[asset], strategies[asset] = evaluate(
+                self.strategy_states.get(asset), now_ms=now, window_open_ms=w.open_ms,
+                window_close_ms=w.open_ms + WINDOW_MS,
+                p0=to_decimal(w.price_to_beat) if w.price_to_beat else None, spot=spot,
+                spot_samples=self.spot_buffers[asset].samples,
+                up_ask=to_decimal(sides.up_ask) if sides and sides.up_ask else None,
+                down_ask=to_decimal(sides.down_ask) if sides and sides.down_ask else None, cfg=sc)
+        slot = slot_summary([(asset, strategies.get(asset)) for asset in self.cfg.assets])
+
         # snapshot
         coins = []
         for asset in self.cfg.assets:
@@ -361,14 +389,15 @@ class App:
             coins.append(CoinInput(
                 coin=asset, window=w, book=fresh.get(w.slug) if w is not None else None,
                 book_recv_ms=raw.recv_ms if raw is not None else None,
-                spot=self.spots.composite_mid(rows, asset), spot_venues=len(mine),
+                spot=spots[asset], spot_venues=len(mine),
                 spot_recv_ms=max((r.recv_ms for r in mine), default=None),
-                ptb_given_up=w is not None and self.ptb_given_up(w, now), risk=risks.get(asset)))
+                ptb_given_up=w is not None and self.ptb_given_up(w, now), risk=risks.get(asset),
+                strategy=strategies.get(asset)))
         self.snapshot_data = build_snapshot(
             self.cfg, now_ms=now, coins=coins, book_state=self.book_state(),
             spot_connected=dict(self.spots.connected), clock=self.clock_info, alerts=self.alert_log,
             levels_hit=self.levels_hit(open_now), latest_price=self.latest_price,
-            voice_on=bool(getattr(self.notifier, "voice_on", False)))
+            voice_on=bool(getattr(self.notifier, "voice_on", False)), slot=slot)
         for ws in self.windows.values():                  # forget windows that have closed
             for o in [o for o in ws if o < open_now]:
                 del ws[o]
