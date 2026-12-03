@@ -385,3 +385,55 @@ def test_go_reason_is_the_ask_or_the_ask_holding(scfg) -> None:
     assert (fresh.reason, still_high.reason, held.reason) == ("ask 85¢", "ask 98¢", "ask 90¢ · holding")
     for a in (fresh, still_high, held):
         assert form.fullmatch(a.reason) and "z" not in a.reason
+
+
+# ------------------------------------------------------------------ z_blend (log only)
+
+from view.strategy import z_blend  # noqa: E402
+
+CLOSE_ZB = W + 300_000
+
+
+def zb_case(side, *, spot, m, tau="30", sd="10", z="1", n=30):
+    """Assessment at tau seconds left, with n 1 s samples of value m inside the last minute."""
+    now = CLOSE_ZB - int(D(tau) * 1000)
+    first = (CLOSE_ZB - 60_000) // 1000
+    samples = tuple((first + i, D(m)) for i in range(n))
+    a = Assessment(GO, "", side=side, z=D(z), sd=D(sd), tau_s=D(tau))
+    return z_blend(a, p0=D("100"), spot=D(spot), spot_samples=samples, window_close_ms=CLOSE_ZB, now_ms=now)
+
+
+def test_z_blend_equals_z_before_the_last_minute() -> None:
+    for tau in ("61", "120", "299"):
+        assert zb_case(UP, spot="101", m="90", tau=tau, z="2.71") == D("2.71")
+
+
+def test_z_blend_inside_the_last_minute_by_hand() -> None:
+    # tau 30: s = 30, m = 100, spot 101 -> E = (30*100 + 30*101)/60 = 100.5 -> lead +50 bps; / sd 10 = 5
+    assert zb_case(UP, spot="101", m="100") == D(5)
+
+
+def test_z_blend_is_negative_when_the_blended_lead_is_behind() -> None:
+    # Up leads now (spot 101 > p0 100), but the fixed half-minute averaged 98: E = 99.5 -> -50 bps -> -5
+    assert zb_case(UP, spot="101", m="98") == D(-5)
+    # mirrored: Down leads now (spot 99), the fixed samples averaged 102: E = 100.5 -> +50 for Up = -5 for Down
+    assert zb_case(DOWN, spot="99", m="102") == D(-5)
+
+
+def test_z_blend_averages_only_the_samples_present_and_is_blank_without_any() -> None:
+    assert zb_case(UP, spot="101", m="100", n=5) == D(5)                  # 5 of 30 present: their mean
+    assert zb_case(UP, spot="101", m="100", n=0) is None
+    a = Assessment(GO, "", side=UP, z=D(1), sd=D(0), tau_s=D(30))
+    assert z_blend(a, p0=D(100), spot=D(101), spot_samples=((CLOSE_ZB // 1000 - 50, D(100)),),
+                   window_close_ms=CLOSE_ZB, now_ms=CLOSE_ZB - 30_000) is None          # sd 0
+    assert z_blend(None, p0=D(100), spot=D(101), spot_samples=(), window_close_ms=CLOSE_ZB, now_ms=CLOSE_ZB) is None
+
+
+def test_states_never_read_z_blend() -> None:
+    src = (Path(__file__).resolve().parents[1] / "view" / "strategy.py").read_text(encoding="utf-8")
+    evaluate_src = src.split("def evaluate(", 1)[1].split("\ndef ", 1)[0]
+    assert "z_blend" not in evaluate_src
+    for other in ("app.py", "state.py", "alerts.py", "notify.py"):
+        text = (Path(__file__).resolve().parents[1] / "view" / other).read_text(encoding="utf-8")
+        uses = [line for line in text.splitlines() if "z_blend" in line]
+        assert other == "app.py" or not uses, other                       # only the logger path in app.py

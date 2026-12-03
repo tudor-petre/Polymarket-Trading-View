@@ -139,7 +139,9 @@ async def run_live(cfg, formatter, *, voice: bool) -> int:
     notifier = Notifier(cfg.alerts, voice=voice, go_sound=cfg.strategy.go_sound, fading=cfg.strategy.alert_fading,
                         go_sound_gap_ms=cfg.strategy.go_sound_gap_ms)
     notifier.start_prepare(cfg.assets)               # pre-render phrases in the background
-    app = App(cfg, reader=reader, notifier=notifier, connector=connector)
+    from view.strategylog import StrategyLog
+
+    app = App(cfg, reader=reader, notifier=notifier, connector=connector, strategy_log=StrategyLog())
     server = PageServer(cfg.server.port, lambda: app.snapshot_data, push_hz=cfg.server.push_hz)
     app.on_snapshot = server.push                    # push right after each tick (max push_hz/s)
     try:

@@ -853,3 +853,120 @@ def test_fading_is_off_by_default_and_fires_when_on(cfg) -> None:
         kinds = [a["kind"] for a in app.snapshot_data["alerts"]]
         assert kinds.count("fading") == len(expected)
         assert app.snapshot_data["latest_price_alert"]["kind"] == "go"   # fading never replaces the card
+
+
+# ------------------------------------------------------------------ strategy CSV log
+
+import csv as _csv  # noqa: E402
+
+from view.strategylog import ROW_COLUMNS, StrategyLog  # noqa: E402
+
+
+def _rows(app) -> list[dict]:
+    return list(app.strategy_log.rows)
+
+
+def test_one_csv_row_per_coin_per_second(cfg, tmp_path) -> None:
+    app = ready_app(cfg)
+    app.track([window_from_market(parse_market(market("ETH", W, "3000.00")), cfg)[0]])
+    app.strategy_log = StrategyLog(tmp_path)
+    _feed_seconds(app, W + 1_000, 3, prices={**BTC_UP, "ETH": ("3000.60", "3000.61")}, ticks_per_s=4)
+    rows = _rows(app)
+    assert len(rows) == 6 and sorted({r["coin"] for r in rows}) == ["BTC", "ETH"]
+    assert [r["ts_ms"] for r in rows if r["coin"] == "BTC"] == [W + 1_000, W + 2_000, W + 3_000]
+    r = rows[0]
+    assert set(r) == set(ROW_COLUMNS) and r["window_start"] == W and r["p0"] == "58211.20"
+    assert r["seconds_left"] == Decimal("299.000") and r["spot"] in ("58300.00", "58300.10")
+
+
+def test_csv_rows_carry_book_prices_as_exact_strings(cfg, tmp_path) -> None:
+    app = ready_app(cfg)
+    app.strategy_log = StrategyLog(tmp_path)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.885", "0.905", W)
+    _feed_seconds(app, W + 1_000, 1, prices=BTC_UP)
+    r = _rows(app)[0]
+    assert (r["up_bid"], r["up_ask"], r["down_bid"], r["down_ask"]) == ("0.885", "0.905", "0.095", "0.115")
+    app.strategy_log.write(app.strategy_log.take())
+    line = list(_csv.reader((tmp_path / f"{__import__('view.strategylog', fromlist=['utc_day']).utc_day(W)}.csv").open()))
+    assert "0.905" in line[1] and not any("e" in c.lower() and c[0].isdigit() for c in line[1])
+
+
+def test_no_row_for_a_coin_without_a_window(cfg, tmp_path) -> None:
+    app = ready_app(cfg)
+    app.strategy_log = StrategyLog(tmp_path)
+    _feed_seconds(app, W - 10_000, 3, prices=BTC_UP)                     # before W: no current window
+    assert _rows(app) == []
+
+
+def _outcome_app(cfg, tmp_path, *, next_open: int, next_p0: str | None):
+    app = make_app(cfg, FakeClient(), now_ms=W)
+    app.track([window_from_market(parse_market(market("BTC", W, "58211.20")), cfg)[0]])
+    app.strategy_log = StrategyLog(tmp_path)
+    app.tick(W + 10_000)                                                  # window N current, p0 known
+    app.track([window_from_market(parse_market(market("BTC", next_open, next_p0)), cfg)[0]])
+    return app
+
+
+@pytest.mark.parametrize(("next_p0", "outcome"), [("58211.20", "Up"), ("58211.19", "Down"), ("58300.00", "Up")])
+def test_outcome_from_the_next_windows_price_to_beat_ties_go_up(cfg, tmp_path, next_p0, outcome) -> None:
+    app = _outcome_app(cfg, tmp_path, next_open=W + 300_000, next_p0=next_p0)
+    app.tick(W + 300_500)
+    app.tick(W + 301_500)                                                 # a later tick does not write it again
+    outs = app.strategy_log.outcomes
+    assert outs == [{"window_start": W, "coin": "BTC", "p0": "58211.20", "settlement_price": next_p0,
+                     "outcome": outcome, "source": "next_p0"}]
+
+
+def test_no_outcome_until_the_next_price_to_beat_arrives_then_dropped(cfg, tmp_path) -> None:
+    app = _outcome_app(cfg, tmp_path, next_open=W + 300_000, next_p0=None)
+    app.tick(W + 300_500)
+    assert app.strategy_log.outcomes == [] and ("BTC", W + 300_000) in app.pending_outcomes
+    app.tick(W + 900_500)                                                 # two windows later: given up
+    assert app.strategy_log.outcomes == [] and ("BTC", W + 300_000) not in app.pending_outcomes
+
+
+def test_no_outcome_after_a_gap_even_if_a_later_window_has_a_price_to_beat(cfg, tmp_path) -> None:
+    later = W + 2 * 3_600_000                                             # the next window seen opens 2 h later
+    app = _outcome_app(cfg, tmp_path, next_open=later, next_p0="58211.20")
+    app.tick(later + 500)
+    assert app.strategy_log.outcomes == []
+    assert ("BTC", W + 300_000) not in app.pending_outcomes              # N's entry dropped as stale, not matched
+    assert list(app.pending_outcomes) == [("BTC", later + 300_000)]       # only the later window's own entry
+
+
+def test_a_failing_log_never_breaks_the_tick(cfg, tmp_path, caplog) -> None:
+    app = ready_app(cfg)
+
+    class Broken(StrategyLog):
+        def add_row(self, row):
+            raise RuntimeError("disk on fire")
+
+    app.strategy_log = Broken(tmp_path)
+    with caplog.at_level(logging.ERROR, logger="view.app"):
+        for t in (W + 1_000, W + 2_000, W + 3_000):
+            app.tick(t)
+    assert app.snapshot_data["now_ms"] == W + 3_000                      # the tick still built its snapshot
+    assert caplog.text.count("strategy log row failed") == 1
+
+
+async def _run_briefly(app, *, cancel: bool) -> None:
+    task = asyncio.create_task(app.run())
+    await asyncio.sleep(0.05)
+    app.strategy_log.add_row({"ts_ms": W, "window_start": W, "coin": "BTC"})   # buffered, not flushed yet
+    if cancel:
+        task.cancel()                                                     # what Ctrl-C does to asyncio.run's task
+    else:
+        app.stop()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_final_flush_runs_on_stop_and_on_ctrl_c(cfg, tmp_path, cancel: bool) -> None:
+    from view.strategylog import utc_day
+
+    app = make_app(cfg, FakeClient(), now_ms=W)
+    app.strategy_log = StrategyLog(tmp_path)
+    await _run_briefly(app, cancel=cancel)
+    lines = (tmp_path / f"{utc_day(W)}.csv").read_text().splitlines()
+    assert lines[0].startswith("ts_ms,") and lines[1].startswith(f"{W},{W},BTC")

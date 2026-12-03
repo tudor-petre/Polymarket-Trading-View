@@ -282,3 +282,31 @@ def slot_summary(items: Sequence[tuple[str, Assessment | None]]) -> dict:
         if len(mine) >= 2:
             same.append({"side": side, "count": len(mine), "best_coin": mine[0][0], "best_z": mine[0][1].z})
     return {"go": [{"coin": c, "side": a.side, "z": a.z} for c, a in go], "same_direction": same}
+
+
+# ------------------------------------------------------------------ z_blend (log only)
+
+
+def z_blend(a: Assessment | None, *, p0: Decimal | None, spot: Decimal | None,
+            spot_samples: Sequence[tuple[int, Decimal]], window_close_ms: int, now_ms: int) -> Decimal | None:
+    """COMPARISON ONLY (CSV log), never used for states, the panel or alerts. The z with
+    market-rules.md 4.4 Case B's blended mean inside the averaging minute:
+    tau > 60: equals z. tau <= 60: s = 60 - tau, m = mean of the 1 s composite samples from
+    (close - 60 s) up to now, E = (s*m + tau*spot)/60, lead = 10000*(E - p0)/p0 signed toward
+    the leader side (may be negative), divided by the same sd as z. Missing inputs: None."""
+    if a is None or a.tau_s is None:
+        return None
+    tau = a.tau_s
+    if tau > _SIXTY:
+        return a.z
+    if p0 is None or p0 <= 0 or spot is None or a.side is None or a.sd is None or a.sd <= 0:
+        return None
+    first_s, now_s = (window_close_ms - 60_000) // 1000, now_ms // 1000
+    present = [p for s, p in spot_samples if first_s <= s <= now_s]
+    if not present:
+        return None
+    tau = max(ZERO, tau)
+    m = _CTX.divide(sum(present, ZERO), Decimal(len(present)))
+    expected = _CTX.divide(_CTX.add(_CTX.multiply(_SIXTY - tau, m), _CTX.multiply(tau, spot)), _SIXTY)
+    lead = lead_bps_up(expected, p0)
+    return _CTX.divide(lead if a.side == UP else -lead, a.sd)

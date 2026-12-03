@@ -40,7 +40,8 @@ from view.exchange import LIVE, ExchangeError, ListRepeatRefused, PolymarketRead
 from view.markets import Anomaly, Window, book_sides, discover, measure_clock_offset, refresh
 from view.numbers import to_decimal
 from view.risk import RiskState, add_sample, assess
-from view.strategy import SpotBuffer, StrategyState, add_spot, evaluate, slot_summary, z_text
+from view.strategy import SpotBuffer, StrategyState, add_spot, evaluate, slot_summary, z_blend, z_text
+from view.strategylog import StrategyLog
 from view.state import (
     BOOK_CLOCK_SKEW,
     BOOK_CLOCK_UNCHECKED,
@@ -64,12 +65,18 @@ DISCOVERY_AFTER_OPEN_S = 30.0    # regular discovery runs this long after each s
 CLOCK_RECHECK_S = 60.0
 RESTART_DELAY_S = 5.0
 QUIET_FEED_EVENTS = {"spot_stale", "spot_fresh", "book_stale", "book_fresh"}   # DEBUG, not INFO
+_SIX_DP = Decimal("0.000001")
+
+
+def _q6(d: Decimal | None) -> Decimal | None:
+    """Statistics in the CSV log at 6 decimals (prices are never rounded)."""
+    return None if d is None else d.quantize(_SIX_DP)
 
 
 class App:
     def __init__(self, cfg: Config, *, reader: PolymarketReader, notifier: Any, connector: Any = None,
                  books: Any = None, spots: Any = None, clock_ms: Callable[[], int] = now_ms,
-                 mono: Callable[[], float] = time.monotonic,
+                 mono: Callable[[], float] = time.monotonic, strategy_log: StrategyLog | None = None,
                  sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
         self.cfg = cfg
         self.reader = reader
@@ -91,6 +98,10 @@ class App:
         self.spot_buffers: dict[str, SpotBuffer] = {}     # per coin: 1 s spot composite samples (spans windows)
         self.strategy_states: dict[str, StrategyState] = {}   # per coin: this window's strategy state
         self.go_states: dict[str, GoState] = {}           # per coin: GO / fading alerts done this window
+        self.strategy_log = strategy_log                  # None: no CSV log (tests); run_live turns it on
+        self._logged_second: dict[str, int] = {}          # per coin: epoch second of the last CSV row
+        self.pending_outcomes: dict[tuple[str, int], tuple[int, str]] = {}   # (coin, window end) -> (start, p0)
+        self._log_failed = False
         self.clock_state = ClockState()
         self.alert_log: deque[AlertLine] = deque(maxlen=MAX_ALERTS)
         self.latest_price: AlertLine | None = None       # latest ANNOUNCED price alert (never a baseline)
@@ -302,6 +313,47 @@ class App:
             self.alert_log.append(line)
             self.latest_price = line
 
+    def _log_strategy(self, now: int, cur: dict, fresh: dict, spots: dict, strategies: dict) -> None:
+        """One CSV row per coin per second (coins with a current window), and outcome rows.
+        Only appends to the log's in-memory buffer: no I/O on the tick."""
+        sl, second = self.strategy_log, now // 1000
+        # Outcomes: window N's end value = the price to beat of the window starting EXACTLY at
+        # N's end (same averaging minute). Stale entries are dropped first; a gap means no row.
+        open_now = floor_window(now)
+        for key in [k for k in self.pending_outcomes if k[1] < open_now - WINDOW_MS]:
+            del self.pending_outcomes[key]
+        for asset, w in cur.items():
+            if w.price_to_beat:
+                self.pending_outcomes.setdefault((asset, w.open_ms + WINDOW_MS), (w.open_ms, w.price_to_beat))
+        for (asset, end_ms), (start_ms, p0) in list(self.pending_outcomes.items()):
+            nxt = self.windows.get(asset, {}).get(end_ms)
+            if nxt is not None and nxt.open_ms == end_ms and nxt.price_to_beat:
+                up = to_decimal(nxt.price_to_beat) >= to_decimal(p0)          # ties go to Up
+                sl.add_outcome({"window_start": start_ms, "coin": asset, "p0": p0,
+                                "settlement_price": nxt.price_to_beat, "outcome": "Up" if up else "Down",
+                                "source": "next_p0"})
+                del self.pending_outcomes[(asset, end_ms)]
+        # Rows: the first tick of each new second, per coin.
+        for asset, w in cur.items():
+            if self._logged_second.get(asset) == second:
+                continue
+            self._logged_second[asset] = second
+            a = strategies.get(asset)
+            top = fresh.get(w.slug)
+            s = book_sides(top) if top is not None else None
+            close = w.open_ms + WINDOW_MS
+            spot = spots.get(asset)
+            zb = z_blend(a, p0=to_decimal(w.price_to_beat) if w.price_to_beat else None,
+                         spot=to_decimal(spot) if spot is not None else None,
+                         spot_samples=self.spot_buffers[asset].samples, window_close_ms=close, now_ms=now)
+            sl.add_row({"ts_ms": now, "window_start": w.open_ms, "coin": asset,
+                        "seconds_left": Decimal(close - now).scaleb(-3), "p0": w.price_to_beat, "spot": spot,
+                        "sigma_bps": _q6(a.sigma_bps if a else None), "lead_bps": _q6(a.lead_bps if a else None),
+                        "z": _q6(a.z if a else None), "z_blend": _q6(zb),
+                        "state": a.state if a else None, "leader_side": a.side if a else None,
+                        "up_ask": s.up_ask if s else None, "down_ask": s.down_ask if s else None,
+                        "up_bid": s.up_bid if s else None, "down_bid": s.down_bid if s else None})
+
     def _go_alert(self, ev: GoEvent, now: int) -> None:
         """Announce a GO (it becomes the latest alert) or a fading GO (Recent list only)."""
         z = "–" if ev.z is None else z_text(ev.z)
@@ -396,6 +448,13 @@ class App:
                 up_ask=to_decimal(sides.up_ask) if sides and sides.up_ask else None,
                 down_ask=to_decimal(sides.down_ask) if sides and sides.down_ask else None, cfg=sc)
         slot = slot_summary([(asset, strategies.get(asset)) for asset in self.cfg.assets])
+        if self.strategy_log is not None:
+            try:
+                self._log_strategy(now, cur, fresh, spots, strategies)
+            except Exception:                             # the CSV log must never break the tick
+                if not self._log_failed:
+                    self._log_failed = True
+                    log.exception("strategy log row failed; further failures are not logged")
 
         # GO alerts: once per (window, coin, side), silent baseline at start / after a reconnect
         for asset in self.cfg.assets:
@@ -466,6 +525,9 @@ class App:
             asyncio.create_task(self._forever("spot", self.spots.run, RESTART_DELAY_S), name="spot"),
             asyncio.create_task(self._forever("tick", self._tick_step, 1 / TICK_HZ), name="tick"),
         ]
+        if self.strategy_log is not None:
+            tasks.append(asyncio.create_task(self._forever("strategy-log", self.strategy_log.flush, 1.0),
+                                             name="strategy-log"))
         try:
             await self._stop.wait()
         finally:
@@ -473,6 +535,8 @@ class App:
                 tasks.append(self.books_task)
             for t in tasks:
                 t.cancel()
+            if self.strategy_log is not None:              # final flush, synchronous: it also runs when
+                self.strategy_log.write(self.strategy_log.take())   # run() itself is cancelled (Ctrl-C)
             for t in tasks:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await t
