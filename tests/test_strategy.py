@@ -38,7 +38,7 @@ def spot_for(z: Decimal, *, now_ms: int, samples, scfg, p0: Decimal = P0, close_
 
 def run(scfg, st: StrategyState | None, t_ms: int, *, z: str | Decimal | None = None, spot: Decimal | None = None,
         up_ask: Decimal | None = D("0.90"), down_ask: Decimal | None = D("0.11"), p0: Decimal | None = P0,
-        samples=None, window_open_ms: int = W) -> tuple[StrategyState, Assessment]:
+        samples=None, window_open_ms: int = W, book_fresh: bool | None = None) -> tuple[StrategyState, Assessment]:
     """Evaluate at ``t_ms`` after W. ``z`` (signed) picks the spot; the default asks have Up at 0.90."""
     now_ms = W + t_ms
     if samples is None:
@@ -46,7 +46,8 @@ def run(scfg, st: StrategyState | None, t_ms: int, *, z: str | Decimal | None = 
     if z is not None:
         spot = spot_for(D(z), now_ms=now_ms, samples=samples, scfg=scfg, close_ms=window_open_ms + 300_000)
     return evaluate(st, now_ms=now_ms, window_open_ms=window_open_ms, window_close_ms=window_open_ms + 300_000,
-                    p0=p0, spot=spot, spot_samples=samples, up_ask=up_ask, down_ask=down_ask, cfg=scfg)
+                    p0=p0, spot=spot, spot_samples=samples, up_ask=up_ask, down_ask=down_ask, cfg=scfg,
+                    book_fresh=book_fresh)
 
 
 @pytest.fixture
@@ -437,3 +438,41 @@ def test_states_never_read_z_blend() -> None:
         text = (Path(__file__).resolve().parents[1] / "view" / other).read_text(encoding="utf-8")
         uses = [line for line in text.splitlines() if "z_blend" in line]
         assert other == "app.py" or not uses, other                       # only the logger path in app.py
+
+
+
+# ------------------------------------------------------------------ "no ask" (fresh book, empty side)
+
+
+def test_fresh_book_with_no_leading_ask_is_no_with_z(scfg) -> None:
+    _, a = run(scfg, None, 150_000, z="3", up_ask=None, book_fresh=True)
+    assert (a.state, a.reason, a.side) == (NO, "no ask", UP)
+    assert a.z is not None and a.z > D("2.99") and a.ask is None          # z still computed for page and log
+
+
+def test_stale_book_is_still_no_data(scfg) -> None:
+    _, a = run(scfg, None, 150_000, z="3", up_ask=None, down_ask=None, book_fresh=False)
+    assert (a.state, a.reason) == (NO_DATA, "book stale")
+
+
+def test_an_empty_trailing_side_does_not_change_the_leader(scfg) -> None:
+    _, a = run(scfg, None, 150_000, z="3", up_ask=D("0.90"), down_ask=None, book_fresh=True)
+    assert a.state == GO                                                  # Up leads; Down's emptiness is irrelevant
+    _, a = run(scfg, None, 150_000, z="-3", up_ask=None, down_ask=D("0.90"), book_fresh=True)
+    assert (a.state, a.side) == (GO, DOWN)
+
+
+def test_no_ask_beats_the_other_no_rules(scfg) -> None:
+    _, a = run(scfg, None, 290_000, z="3", up_ask=None, book_fresh=True)    # 10 s left
+    assert (a.state, a.reason) == (NO, "no ask")
+
+
+def test_a_held_go_that_hits_no_ask_needs_2_5_again(scfg) -> None:
+    st, a = run(scfg, None, 150_000, z="2.6", book_fresh=True)
+    assert a.state == GO
+    st, a = run(scfg, st, 151_000, z="2.4", up_ask=None, book_fresh=True)
+    assert (a.state, a.reason) == (NO, "no ask") and st.go_side is None
+    st, a = run(scfg, st, 152_000, z="2.4", book_fresh=True)                 # ask back, z 2.4: not enough
+    assert a.state == WATCH
+    st, a = run(scfg, st, 153_000, z="2.5", book_fresh=True)
+    assert a.state == GO

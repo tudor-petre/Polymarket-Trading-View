@@ -970,3 +970,20 @@ async def test_final_flush_runs_on_stop_and_on_ctrl_c(cfg, tmp_path, cancel: boo
     await _run_briefly(app, cancel=cancel)
     lines = (tmp_path / f"{utc_day(W)}.csv").read_text().splitlines()
     assert lines[0].startswith("ts_ms,") and lines[1].startswith(f"{W},{W},BTC")
+
+
+
+def test_fresh_book_with_no_ask_on_the_leader_logs_no_not_no_data(cfg, tmp_path) -> None:
+    app = _go_app(cfg)
+    app.strategy_log = StrategyLog(tmp_path)
+    slug = f"btc-{W}"
+    app.books.fresh[slug] = _top(slug, "0.97", None, W)                  # Up leads; nobody offers Up
+    _feed_seconds(app, W + 1_000, 2, prices=BTC_UP)
+    st = app.snapshot_data["coins"][0]["strategy"]
+    assert (st["state"], st["reason"]) == ("NO", "no ask") and st["z"] is not None
+    rows = [r for r in app.strategy_log.rows if r["coin"] == "BTC"]
+    assert [r["state"] for r in rows] == ["NO", "NO"] and all(r["z"] is not None for r in rows)
+    assert rows[0]["up_ask"] is None and rows[0]["up_bid"] == "0.97"
+    app.books.fresh[slug] = None                                          # the book goes stale
+    _feed_seconds(app, W + 3_000, 1, prices=BTC_UP)
+    assert app.snapshot_data["coins"][0]["strategy"]["reason"] == "book stale"

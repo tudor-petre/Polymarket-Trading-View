@@ -177,9 +177,12 @@ def _trend(hist: Sequence[tuple[int, Decimal]], *, now_s: int, lookback_s: int, 
 
 def evaluate(prev: StrategyState | None, *, now_ms: int, window_open_ms: int, window_close_ms: int,
              p0: Decimal | None, spot: Decimal | None, spot_samples: Sequence[tuple[int, Decimal]],
-             up_ask: Decimal | None, down_ask: Decimal | None, cfg) -> tuple[StrategyState, Assessment]:
+             up_ask: Decimal | None, down_ask: Decimal | None, cfg,
+             book_fresh: bool | None = None) -> tuple[StrategyState, Assessment]:
     """One evaluation for one coin. ``cfg`` is the ``strategy`` config section. Pass None
-    for ``spot`` when the composite is stale, and None asks for a stale or empty book."""
+    for ``spot`` when the composite is stale, and None asks for a stale or empty book.
+    ``book_fresh``: True if the book is fresh by its own timestamp; then a missing leading
+    ask means nobody is offering it (NO "no ask"), not missing data (NO DATA "book stale")."""
     st = prev if prev is not None and prev.window_open_ms == window_open_ms else StrategyState(window_open_ms)
     tau = _CTX.divide(Decimal(window_close_ms - now_ms), _MS)
     now_s = now_ms // 1000
@@ -199,7 +202,7 @@ def evaluate(prev: StrategyState | None, *, now_ms: int, window_open_ms: int, wi
     if n < cfg.min_sigma_history_s:
         return no_data(f"sigma history {n}/{cfg.min_sigma_history_s} s", side=side, lead_bps=lead)
     ask = _valid_ask(up_ask if side == UP else down_ask)
-    if ask is None:
+    if ask is None and not book_fresh:
         return no_data("book stale", side=side, lead_bps=lead)
 
     sd = effective_sd(sigma, tau)
@@ -215,9 +218,11 @@ def evaluate(prev: StrategyState | None, *, now_ms: int, window_open_ms: int, wi
     dont_add = z is not None and side in first and z < first[side]
     latched = st.go_side == side                           # a leader flip drops the latch
 
-    in_band = cfg.ask_min <= ask <= cfg.ask_max
+    in_band = ask is not None and cfg.ask_min <= ask <= cfg.ask_max
     low, high = cfg.avoid_band
-    if latched and z is not None and z >= cfg.z_hold and in_band and tau >= cfg.min_seconds_left:
+    if ask is None:                                        # fresh book, nobody offering the leader
+        state, reason = NO, "no ask"
+    elif latched and z is not None and z >= cfg.z_hold and in_band and tau >= cfg.min_seconds_left:
         # GO reasons show only the ask (z is shown next to the pill). "holding" marks a GO kept
         # by hysteresis alone: z_hold <= z < z_go, where a fresh entry would not be allowed.
         state, reason = GO, f"ask {cents_text(ask)}¢" + (" · holding" if z < cfg.z_go else "")

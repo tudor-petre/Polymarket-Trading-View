@@ -446,7 +446,8 @@ class App:
                 p0=to_decimal(w.price_to_beat) if w.price_to_beat else None, spot=spot,
                 spot_samples=self.spot_buffers[asset].samples,
                 up_ask=to_decimal(sides.up_ask) if sides and sides.up_ask else None,
-                down_ask=to_decimal(sides.down_ask) if sides and sides.down_ask else None, cfg=sc)
+                down_ask=to_decimal(sides.down_ask) if sides and sides.down_ask else None, cfg=sc,
+                book_fresh=top is not None)
         slot = slot_summary([(asset, strategies.get(asset)) for asset in self.cfg.assets])
         if self.strategy_log is not None:
             try:
