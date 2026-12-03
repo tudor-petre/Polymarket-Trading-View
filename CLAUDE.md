@@ -55,6 +55,7 @@ view/
   feeds.py         # adapted: public spot WebSockets (RTI constituents), median composite
   numbers.py, timeutil.py   # adapted helpers
   alerts.py        # PURE functions: price-level crossings, clock alerts (no I/O)
+  strategy.py      # PURE: strategy indicator (z, GO/WATCH/NO/NO DATA, hysteresis, trend, don't add)
   notify.py        # macOS output: afplay, say (single queue), osascript notification
   state.py         # in-memory snapshot of all four coins for the page
   server.py        # local HTTP + WebSocket to the browser (127.0.0.1 only)
@@ -96,6 +97,16 @@ requirements.txt   # pinned
 - Per-coin data age; grey out and say "Stale" past the stale threshold. Status cards for disconnected, key rejected, clock offset ≥ 5 s and "no window (maintenance?)"; a reconnect countdown when the page loses its connection.
 - System fonts only (no font files, no external requests); no inline styles or scripts; all price arithmetic (cents, lead side, next level) is done server-side with Decimal.
 - Updates pushed over a local WebSocket, throttled to about 5 per second.
+
+## Strategy indicator (display and alerts only; settings under `strategy:` in `config.yaml`)
+`view/strategy.py`: pure, **Decimal only** (sigma, sd and z included; no float exception to rule 5).
+- lead_bps = 10000·(S − P0)/P0 for Up (negative for Down); leading side has lead ≥ 0 (ties Up). S = spot composite (proxy).
+- sigma = SAMPLE stdev (n−1) of 1 s SIMPLE returns in bps over `sigma_lookback_s` (300); only pairs exactly 1 s apart (gaps skipped). Fewer than `min_sigma_history_s` (120) returns → NO DATA. The spot buffer is NOT reset per window.
+- tau = seconds left. tau > 60: sd = sigma·√(tau−40); tau ≤ 60: sd = sigma·√(tau³/10800). z = |lead|/sd; sd = 0 → NO DATA.
+- Deliberately uses the CURRENT spot inside the averaging minute (not market-rules.md 4.4 Case B's blended mean); a blended `z_blend` may be logged for comparison only, never used for states or alerts.
+- States, first match wins: NO DATA (no P0, spot stale, < 120 returns, leading ask stale) → GO held (latched, z ≥ z_hold, ask in band, tau ≥ 20) → NO (tau < 20) → NO (ask in avoid band [0.80, 0.85)) → NO DATA (sd 0) → NO (z < 2.0) → GO (z ≥ 2.5, ask in [0.85, 0.98]) → WATCH (z ≥ 2.5, ask out of band) → WATCH (2.0 ≤ z < 2.5). NO DATA and a leader flip drop the latch.
+- Trend: z now vs `trend_lookback_s` ago, from the current leader's side. don't_add: this side was GO earlier this window and z is now below its first-GO z. All but the spot buffer resets each window.
+- `stake_usd` is display text only; nothing sizes, places or tracks a trade. The page cannot see positions, so the slot panel only warns.
 
 ## How to work in this repo
 - Plan mode for anything non-trivial. One chunk per branch; one reviewed commit per step.

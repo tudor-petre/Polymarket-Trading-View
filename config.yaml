@@ -83,6 +83,19 @@ risk_indicator:               # per-coin risk pill (display only; not trading ri
   low_min: "0.90"             # p_eff >= this: Low (quoted: exact decimals)
   medium_min: "0.75"          # p_eff >= this (and < low_min): Medium; below: High
 
+strategy:                     # strategy indicator (display + alerts only; never sizes or places anything)
+  z_go: "2.5"                 # z values and prices are quoted: exact decimals
+  z_hold: "2.3"               # once GO, stay GO until z < this (hysteresis)
+  z_watch: "2.0"              # z below this: NO
+  ask_min: "0.85"             # GO needs the leading side's ask in [ask_min, ask_max]
+  ask_max: "0.98"
+  avoid_band: ["0.80", "0.85"]  # an ask in [low, high): NO
+  min_seconds_left: 20        # fewer seconds left: NO (and GO is lost)
+  sigma_lookback_s: 300       # sigma = sample stdev of 1 s spot returns (bps) over this many seconds
+  min_sigma_history_s: 120    # fewer 1 s returns than this: NO DATA
+  trend_lookback_s: 10        # trend arrow: z now vs z this many seconds ago
+  stake_usd: "5"              # DISPLAY TEXT ONLY ("Stake $5 flat"); never used to size anything
+
 phases:                       # seconds into the window: wait < risk < safe < last call < locked
   risk_s: 120                 # Risk window starts
   safe_s: 160                 # Safe window starts

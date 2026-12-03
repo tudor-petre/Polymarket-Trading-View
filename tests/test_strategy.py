@@ -1,0 +1,313 @@
+"""view/strategy.py: the strategy indicator (pure, Decimal only, no network)."""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+from decimal import Context, Decimal
+from pathlib import Path
+
+import pytest
+
+from view.strategy import (BPS, DOWN, GO, NO, NO_DATA, TREND_DOWN, TREND_UP, UP, WATCH, Assessment, StrategyState,
+                           effective_sd, evaluate, lead_bps_up, leading_side, returns_bps, sample_stdev, sigma_bps,
+                           z_score, z_text)
+
+D = Decimal
+CTX = Context(prec=28)
+W = 1_795_209_600_000                    # a window open (multiple of 300 s)
+CLOSE = W + 300_000
+P0 = D("100.01")
+NUDGE = D("1e-20")
+SRC = Path(__file__).resolve().parents[1] / "view" / "strategy.py"
+
+
+def hist(now_s: int, n: int = 300, prices=(D("100.00"), D("100.02"))) -> tuple[tuple[int, Decimal], ...]:
+    """``n`` 1 s composite samples ending at ``now_s`` (alternating prices: sigma ~ 2 bps)."""
+    return tuple((now_s - n + 1 + i, prices[i % 2]) for i in range(n))
+
+
+def spot_for(z: Decimal, *, now_ms: int, samples, scfg, p0: Decimal = P0, close_ms: int = CLOSE) -> Decimal:
+    """The spot that gives this (signed) z: + leads Up, - leads Down. The target is nudged
+    1e-20 away from zero so 28-digit rounding never lands just below it (2.5999...)."""
+    z = z + (NUDGE if z >= 0 else -NUDGE)
+    sigma, _ = sigma_bps(samples, now_s=now_ms // 1000, lookback_s=scfg.sigma_lookback_s)
+    sd = effective_sd(sigma, D(close_ms - now_ms) / 1000)
+    return p0 + p0 * z * sd / BPS
+
+
+def run(scfg, st: StrategyState | None, t_ms: int, *, z: str | Decimal | None = None, spot: Decimal | None = None,
+        up_ask: Decimal | None = D("0.90"), down_ask: Decimal | None = D("0.11"), p0: Decimal | None = P0,
+        samples=None, window_open_ms: int = W) -> tuple[StrategyState, Assessment]:
+    """Evaluate at ``t_ms`` after W. ``z`` (signed) picks the spot; the default asks have Up at 0.90."""
+    now_ms = W + t_ms
+    if samples is None:
+        samples = hist(now_ms // 1000)
+    if z is not None:
+        spot = spot_for(D(z), now_ms=now_ms, samples=samples, scfg=scfg, close_ms=window_open_ms + 300_000)
+    return evaluate(st, now_ms=now_ms, window_open_ms=window_open_ms, window_close_ms=window_open_ms + 300_000,
+                    p0=p0, spot=spot, spot_samples=samples, up_ask=up_ask, down_ask=down_ask, cfg=scfg)
+
+
+@pytest.fixture
+def scfg(cfg):
+    return cfg.strategy
+
+
+# ------------------------------------------------------------------ sigma / sd / z
+
+
+def test_returns_skip_gaps_and_bad_prices() -> None:
+    samples = [(10, D("100")), (11, D("101")), (13, D("100")), (14, D("100")), (15, D("0")), (16, D("100"))]
+    assert returns_bps(samples) == [(11, D("100")), (14, D("0"))]       # 10->11 and 13->14 only
+
+
+def test_sample_stdev_divides_by_n_minus_1() -> None:
+    sd = sample_stdev([D(x) for x in (2, 4, 4, 4, 5, 5, 7, 9)])           # sum of squares 32, n - 1 = 7
+    assert sd == (D(32) / D(7)).sqrt(CTX)
+    assert sample_stdev([D(1)]) is None and sample_stdev([]) is None
+
+
+def test_sigma_uses_only_the_lookback() -> None:
+    samples = hist(1000, n=400)
+    sigma_all, n_all = sigma_bps(samples, now_s=1000, lookback_s=600)
+    sigma, n = sigma_bps(samples, now_s=1000, lookback_s=300)
+    assert (n_all, n) == (399, 300)
+    assert sigma is not None and sigma_all is not None
+
+
+@pytest.mark.parametrize(("tau", "mult"), [
+    ("61", D(21)),                                         # tau > 60: tau - 40
+    ("60", D(20)),                                         # tau <= 60: 60^3 / 10800 = 20 (continuous)
+    ("59", D(59) ** 3 / D(10800)),
+])
+def test_effective_sd_around_the_60_s_boundary(tau: str, mult: Decimal) -> None:
+    sigma = D(2)
+    assert effective_sd(sigma, D(tau)) == CTX.multiply(sigma, CTX.divide(mult, D(1)).sqrt(CTX))
+
+
+def test_both_sd_branches_meet_at_60_s() -> None:
+    sigma = D("1.7")
+    case_a = sigma * (D(60) - D(40)).sqrt(CTX)
+    assert effective_sd(sigma, D(60)) == CTX.multiply(sigma, D(20).sqrt(CTX))
+    assert abs(effective_sd(sigma, D(60)) - case_a) < D("1e-25")
+    assert effective_sd(sigma, D("60.001")) > effective_sd(sigma, D(60)) > effective_sd(sigma, D("59.999"))
+
+
+@pytest.mark.parametrize("t_ms", [239_000, 240_000, 241_000])          # tau 61 / 60 / 59 through evaluate
+def test_evaluate_uses_the_right_sd_branch(scfg, t_ms: int) -> None:
+    _, a = run(scfg, None, t_ms, spot=D("100.20"))
+    assert a.sd == effective_sd(a.sigma_bps, a.tau_s)
+    assert a.tau_s == D(300_000 - t_ms) / 1000
+    assert a.z == CTX.divide(a.lead_bps, a.sd)
+
+
+def test_sd_zero_is_no_data_not_infinite_z(scfg) -> None:
+    flat = hist(int((W + 150_000) / 1000), prices=(D("100.00"), D("100.00")))
+    _, a = run(scfg, None, 150_000, spot=D("101"), samples=flat)
+    assert (a.state, a.reason, a.z) == (NO_DATA, "no volatility (sd 0)", None)
+    assert a.sigma_bps == 0
+    assert z_score(D(5), D(0)) is None
+    assert effective_sd(D(2), D(0)) == 0 and effective_sd(D(2), D(-1)) == 0
+
+
+def test_fewer_than_120_returns_is_no_data(scfg) -> None:
+    now_s = (W + 150_000) // 1000
+    _, a = run(scfg, None, 150_000, z="3", samples=hist(now_s, n=120))     # 120 samples = 119 returns
+    assert (a.state, a.reason, a.history_s) == (NO_DATA, "sigma history 119/120 s", 119)
+    _, a = run(scfg, None, 150_000, z="3", samples=hist(now_s, n=121))     # exactly 120 returns
+    assert a.state == GO and a.history_s == 120
+
+
+def test_gaps_do_not_count_as_history(scfg) -> None:
+    now_s = (W + 150_000) // 1000
+    gappy = tuple(s for s in hist(now_s, n=300) if s[0] % 3)            # every third second missing
+    _, a = run(scfg, None, 150_000, spot=D("100.5"), samples=gappy)
+    assert a.history_s < 120 and a.state == NO_DATA
+
+
+def test_tie_goes_to_up(scfg) -> None:
+    assert leading_side(D(0)) == UP and leading_side(D("-0.0001")) == DOWN
+    assert lead_bps_up(P0, P0) == 0
+    _, a = run(scfg, None, 150_000, spot=P0)
+    assert (a.side, a.lead_bps, a.z, a.state) == (UP, D(0), D(0), NO)
+    assert a.reason == "z 0.0, need 2.0"
+
+
+def test_down_side_uses_the_down_ask(scfg) -> None:
+    _, a = run(scfg, None, 150_000, z="-3", up_ask=D("0.11"), down_ask=D("0.92"))
+    assert (a.state, a.side, a.ask) == (GO, DOWN, D("0.92"))
+    assert a.lead_bps > 0 and a.z > D("2.99")
+
+
+# ------------------------------------------------------------------ ask band
+
+
+@pytest.mark.parametrize(("ask", "state", "reason"), [
+    ("0.85", GO, None),
+    ("0.98", GO, None),
+    ("0.80", NO, "ask 80¢, avoid band"),
+    ("0.8499", NO, "ask 84.99¢, avoid band"),
+    ("0.9801", WATCH, "ask 98.01¢, too high"),
+    ("0.99", WATCH, "ask 99¢, too high"),
+    ("0.79", WATCH, "ask 79¢, too low"),
+])
+def test_ask_band_edges(scfg, ask: str, state: str, reason: str | None) -> None:
+    _, a = run(scfg, None, 150_000, z="3", up_ask=D(ask))
+    assert a.state == state
+    if reason:
+        assert a.reason == reason
+
+
+def test_avoid_band_beats_a_high_z_and_a_watch_z(scfg) -> None:
+    assert run(scfg, None, 150_000, z="4", up_ask=D("0.82"))[1].state == NO
+    assert run(scfg, None, 150_000, z="2.2", up_ask=D("0.82"))[1].state == NO
+
+
+# ------------------------------------------------------------------ z thresholds
+
+
+def test_z_thresholds(scfg) -> None:
+    a = run(scfg, None, 150_000, z="1.9")[1]
+    assert (a.state, a.reason) == (NO, "z 1.9, need 2.0")
+    a = run(scfg, None, 150_000, z="2.2")[1]
+    assert (a.state, a.reason) == (WATCH, "z 2.2, need 2.5")
+    a = run(scfg, None, 150_000, z="2.6")[1]
+    assert (a.state, a.reason) == (GO, "z 2.6, ask 90¢")
+
+
+def test_z_exactly_at_the_thresholds_is_inclusive(scfg) -> None:
+    _, a = run(scfg, None, 150_000, z="2.5")
+    exact = dataclasses.replace(scfg, z_go=a.z)                           # z_go == the computed z, exactly
+    assert run(exact, None, 150_000, z="2.5")[1].state == GO
+    exact = dataclasses.replace(scfg, z_watch=a.z, z_hold=a.z + 1, z_go=a.z + 2)
+    assert run(exact, None, 150_000, z="2.5")[1].state == WATCH
+
+
+def test_reason_text_never_rounds_up_to_the_threshold() -> None:
+    assert z_text(D("2.49")) == "2.4" and z_text(D("2.5")) == "2.5" and z_text(D("0")) == "0.0"
+
+
+# ------------------------------------------------------------------ hysteresis
+
+
+def test_hysteresis_holds_go_until_below_z_hold(scfg) -> None:
+    st, a = run(scfg, None, 150_000, z="2.5")
+    assert a.state == GO
+    st, a = run(scfg, st, 151_000, z="2.4")
+    assert (a.state, a.reason) == (GO, "z 2.4, holding (>= 2.3)")
+    st, a = run(scfg, st, 152_000, z="2.29")
+    assert a.state == WATCH
+    st, a = run(scfg, st, 153_000, z="2.4")                               # re-entry needs 2.5 again
+    assert a.state == WATCH and st.go_side is None
+
+
+def test_held_go_is_lost_when_the_ask_leaves_the_band(scfg) -> None:
+    st, _ = run(scfg, None, 150_000, z="2.6")
+    st, a = run(scfg, st, 151_000, z="2.4", up_ask=D("0.99"))
+    assert a.state == WATCH and st.go_side is None
+
+
+def test_go_is_lost_below_20_seconds_left(scfg) -> None:
+    st, a = run(scfg, None, 279_000, z="3")
+    assert a.state == GO
+    st, a = run(scfg, st, 280_000, z="3")                                 # tau exactly 20: still GO
+    assert a.state == GO and a.tau_s == 20
+    st, a = run(scfg, st, 280_250, z="3")                                 # tau 19.75
+    assert (a.state, a.reason) == (NO, "19 s left, need 20")
+    assert st.go_side is None
+
+
+def test_a_leader_flip_drops_the_latch(scfg) -> None:
+    st, _ = run(scfg, None, 150_000, z="2.6")
+    st, a = run(scfg, st, 151_000, z="-2.4", up_ask=D("0.11"), down_ask=D("0.90"))
+    assert (a.side, a.state) == (DOWN, WATCH)
+
+
+def test_no_data_drops_the_latch(scfg) -> None:
+    st, _ = run(scfg, None, 150_000, z="2.6")
+    st, a = run(scfg, st, 151_000, z="2.6", up_ask=None)
+    assert (a.state, a.reason) == (NO_DATA, "book stale") and st.go_side is None
+    st, a = run(scfg, st, 152_000, z="2.4")
+    assert a.state == WATCH
+
+
+@pytest.mark.parametrize(("kw", "reason"), [
+    ({"p0": None}, "waiting for price to beat"),
+    ({"spot": None}, "spot stale"),
+    ({"up_ask": None}, "book stale"),
+    ({"up_ask": D("0")}, "book stale"),
+])
+def test_no_data_reasons(scfg, kw: dict, reason: str) -> None:
+    args = {"spot": D("100.5"), **kw}
+    _, a = run(scfg, None, 150_000, **args)
+    assert (a.state, a.reason) == (NO_DATA, reason)
+
+
+# ------------------------------------------------------------------ trend and don't add
+
+
+def test_trend_compares_with_z_10_seconds_ago(scfg) -> None:
+    st, a = run(scfg, None, 100_000, z="2.1")
+    assert a.trend is None                                               # no history yet
+    for i in range(1, 10):
+        st, a = run(scfg, st, 100_000 + i * 1000, z="2.2")
+    assert a.trend is None                                               # only 9 s of history
+    st, a = run(scfg, st, 110_000, z="2.2")
+    assert a.trend == TREND_UP                                           # 2.2 now vs 2.1 ten seconds ago
+    st, a = run(scfg, st, 120_000, z="2.0")
+    assert a.trend == TREND_DOWN
+
+
+def test_trend_reads_old_z_from_the_current_leader(scfg) -> None:
+    st, _ = run(scfg, None, 100_000, z="-2", up_ask=D("0.11"), down_ask=D("0.90"))   # Down led by 2
+    st, a = run(scfg, st, 110_000, z="1")                                            # Up leads by 1 now
+    assert a.trend == TREND_UP                                                       # -2 -> +1 for Up
+
+
+def test_dont_add_when_z_is_below_the_first_go(scfg) -> None:
+    st, a = run(scfg, None, 150_000, z="3")
+    assert a.state == GO and not a.dont_add                              # the first GO itself
+    st, a = run(scfg, st, 151_000, z="2.6")
+    assert a.state == GO and a.dont_add
+    st, a = run(scfg, st, 152_000, z="3.2")
+    assert not a.dont_add
+    st, a = run(scfg, st, 153_000, z="1.5")                              # flag holds even after GO is lost
+    assert a.state == NO and a.dont_add
+    st, a = run(scfg, st, 154_000, z="-2.6", up_ask=D("0.11"), down_ask=D("0.90"))
+    assert not a.dont_add                                                # Down never went GO
+
+
+# ------------------------------------------------------------------ new window
+
+
+def test_everything_but_the_spot_buffer_resets_each_window(scfg) -> None:
+    st, a = run(scfg, None, 270_000, z="3")
+    st, _ = run(scfg, st, 275_000, z="2.6")
+    assert st.go_side == UP and st.first_go_z and st.z_hist
+    # One second into the next window; the spot samples span the boundary (not reset).
+    st, a = run(scfg, st, 301_000, z="2.4", window_open_ms=W + 300_000)
+    assert st.window_open_ms == W + 300_000
+    assert a.state == WATCH                                              # latch gone: 2.4 is not GO
+    assert not a.dont_add and a.trend is None
+    assert st.first_go_z == () and len(st.z_hist) == 1
+    assert a.history_s >= scfg.min_sigma_history_s                       # sigma history carried over
+
+
+# ------------------------------------------------------------------ purity, no floats
+
+
+def test_no_floats_anywhere(scfg) -> None:
+    _, a = run(scfg, None, 150_000, z="2.6")
+    for v in (a.z, a.lead_bps, a.sigma_bps, a.sd, a.tau_s, a.ask):
+        assert isinstance(v, Decimal)
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, float)]
+    assert "float" not in {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+
+
+def test_strategy_module_is_pure() -> None:
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
+              {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert modules <= {"__future__", "collections.abc", "dataclasses", "decimal"}

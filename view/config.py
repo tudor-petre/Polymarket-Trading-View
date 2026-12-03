@@ -7,6 +7,8 @@
   MappingProxyType over a private copy, and every sequence is a tuple.
 - Phase 1 is read-only: there is no LIVE switch, no risk/stake section and no
   credentials path here (the key file location is fixed in view/credentials.py).
+  ``strategy.stake_usd`` is DISPLAY TEXT for the page ("Stake $5 flat"); nothing reads
+  it to size, place or limit anything.
 - Alert levels are exact Decimals and must be written as quoted strings in YAML
   ("0.91"), never as floats (CLAUDE.md hard rule 5).
 """
@@ -160,6 +162,21 @@ class RiskConfig:
 
 
 @dataclass(frozen=True)
+class StrategyConfig:
+    z_go: Decimal                      # z >= this (and ask in band): GO
+    z_hold: Decimal                    # once GO, stay GO while z >= this
+    z_watch: Decimal                   # z below this: NO
+    ask_min: Decimal                   # GO band for the leading side's ask: [ask_min, ask_max]
+    ask_max: Decimal
+    avoid_band: tuple[Decimal, Decimal]   # [low, high): NO
+    min_seconds_left: int              # fewer seconds left: NO
+    sigma_lookback_s: int              # seconds of 1 s spot returns used for sigma
+    min_sigma_history_s: int           # fewer 1 s returns than this: NO DATA
+    trend_lookback_s: int              # trend: z now vs z this many seconds ago
+    stake_usd: Decimal                 # display text only
+
+
+@dataclass(frozen=True)
 class PhasesConfig:
     risk_s: int                        # Wait 0-risk_s, then Risk window
     safe_s: int                        # Safe window
@@ -185,6 +202,7 @@ class Config:
     discovery: DiscoveryConfig
     alerts: AlertsConfig
     risk_indicator: RiskConfig
+    strategy: StrategyConfig
     phases: PhasesConfig
     server: ServerConfig
 
@@ -257,6 +275,20 @@ def _price(value: Any, where: str) -> Decimal:
         raise ConfigError(f"{where}: not a number: {value!r}") from exc
     if not d.is_finite() or not Decimal(0) < d < Decimal(1):
         raise ConfigError(f"{where}: must be between 0 and 1 (exclusive), got {value!r}")
+    return d
+
+
+def _decimal_str(value: Any, where: str) -> Decimal:
+    """A positive exact decimal written as a quoted string, e.g. "2.5" (never a float)."""
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: write the value as a quoted string, e.g. \"2.5\" (got {value!r}); "
+                          "floats are not exact")
+    try:
+        d = Decimal(value.strip())
+    except InvalidOperation as exc:
+        raise ConfigError(f"{where}: not a number: {value!r}") from exc
+    if not d.is_finite() or not d > 0:
+        raise ConfigError(f"{where}: must be a positive number, got {value!r}")
     return d
 
 
@@ -506,6 +538,44 @@ def _parse_risk(raw: Any, window_s: int) -> RiskConfig:
     return cfg
 
 
+STRATEGY_KEYS = {"z_go", "z_hold", "z_watch", "ask_min", "ask_max", "avoid_band", "min_seconds_left",
+                 "sigma_lookback_s", "min_sigma_history_s", "trend_lookback_s", "stake_usd"}
+STAKE_MAX_USD = Decimal(10_000)        # a display label; a huge value is surely a typo
+
+
+def _parse_strategy(raw: Any, window_s: int) -> StrategyConfig:
+    s = _section(raw, "strategy", STRATEGY_KEYS)
+    band = s["avoid_band"]
+    if not isinstance(band, list) or len(band) != 2:
+        raise ConfigError("strategy.avoid_band: expected a list of two prices [low, high]")
+    cfg = StrategyConfig(
+        z_go=_decimal_str(s["z_go"], "strategy.z_go"),
+        z_hold=_decimal_str(s["z_hold"], "strategy.z_hold"),
+        z_watch=_decimal_str(s["z_watch"], "strategy.z_watch"),
+        ask_min=_price(s["ask_min"], "strategy.ask_min"),
+        ask_max=_price(s["ask_max"], "strategy.ask_max"),
+        avoid_band=(_price(band[0], "strategy.avoid_band[0]"), _price(band[1], "strategy.avoid_band[1]")),
+        min_seconds_left=_int(s["min_seconds_left"], "strategy.min_seconds_left", minimum=0, maximum=window_s - 1),
+        sigma_lookback_s=_int(s["sigma_lookback_s"], "strategy.sigma_lookback_s", minimum=3, maximum=2 * window_s),
+        min_sigma_history_s=_int(s["min_sigma_history_s"], "strategy.min_sigma_history_s", minimum=2,
+                                 maximum=2 * window_s),
+        trend_lookback_s=_int(s["trend_lookback_s"], "strategy.trend_lookback_s", maximum=window_s - 1),
+        stake_usd=_decimal_str(s["stake_usd"], "strategy.stake_usd"),
+    )
+    if not cfg.z_watch < cfg.z_hold < cfg.z_go:
+        raise ConfigError("strategy: need z_watch < z_hold < z_go")
+    if not cfg.ask_min < cfg.ask_max:
+        raise ConfigError("strategy: need ask_min < ask_max")
+    low, high = cfg.avoid_band
+    if not low < high <= cfg.ask_min:
+        raise ConfigError("strategy.avoid_band: need low < high <= ask_min (it must not overlap the GO band)")
+    if not cfg.min_sigma_history_s < cfg.sigma_lookback_s:
+        raise ConfigError("strategy: min_sigma_history_s must be below sigma_lookback_s")
+    if cfg.stake_usd > STAKE_MAX_USD:
+        raise ConfigError(f"strategy.stake_usd: at most {STAKE_MAX_USD} (display text only)")
+    return cfg
+
+
 def _parse_phases(raw: Any, settlement: SettlementConfig) -> PhasesConfig:
     p = _section(raw, "phases", {"risk_s", "safe_s", "last_call_s", "averaging_s"})
     window = settlement.window_seconds
@@ -529,7 +599,7 @@ def _parse_server(raw: Any) -> ServerConfig:
 
 
 TOP_KEYS = {"assets", "settlement", "rest", "ws", "book_ws", "spot", "price_to_beat", "discovery", "alerts",
-            "risk_indicator", "phases", "server"}
+            "risk_indicator", "strategy", "phases", "server"}
 
 
 def parse_config(raw: Any) -> Config:
@@ -551,6 +621,7 @@ def parse_config(raw: Any) -> Config:
         discovery=_parse_discovery(top["discovery"]),
         alerts=_parse_alerts(top["alerts"], settlement.window_seconds, tuple(assets)),
         risk_indicator=_parse_risk(top["risk_indicator"], settlement.window_seconds),
+        strategy=_parse_strategy(top["strategy"], settlement.window_seconds),
         phases=_parse_phases(top["phases"], settlement),
         server=_parse_server(top["server"]),
     )

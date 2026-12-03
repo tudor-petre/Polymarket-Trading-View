@@ -209,14 +209,15 @@ def test_clock_alerts_may_be_empty(raw: dict) -> None:
 
 
 @pytest.mark.parametrize("dotted", ["rest.timeout_s", "alerts.outputs", "server", "assets.BTC.venues",
-                                    "book_ws.max_auth_failures", "phases.risk_s", "phases.safe_s"])
+                                    "book_ws.max_auth_failures", "phases.risk_s", "phases.safe_s", "strategy",
+                                    "strategy.z_hold", "strategy.stake_usd"])
 def test_missing_keys_rejected(raw: dict, dotted: str) -> None:
     _drop(raw, dotted)
     with pytest.raises(ConfigError, match="missing keys"):
         parse_config(raw)
 
 
-@pytest.mark.parametrize("dotted", ["rest", "server", "alerts.outputs", "assets.BTC"])
+@pytest.mark.parametrize("dotted", ["rest", "server", "alerts.outputs", "assets.BTC", "strategy"])
 def test_unknown_keys_rejected(raw: dict, dotted: str) -> None:
     node = raw
     for part in dotted.split("."):
@@ -322,4 +323,42 @@ def test_trading_risk_section_is_still_rejected(raw: dict) -> None:
     stake limits) must stay impossible in phase 1."""
     raw["risk"] = {"max_stake_per_order_usd": 10}
     with pytest.raises(ConfigError, match="unknown keys"):
+        parse_config(raw)
+
+
+# -------------------------------------------------------------- strategy
+
+
+def test_strategy_defaults(cfg) -> None:
+    s = cfg.strategy
+    D = Decimal
+    assert (s.z_go, s.z_hold, s.z_watch) == (D("2.5"), D("2.3"), D("2.0"))
+    assert (s.ask_min, s.ask_max, s.avoid_band) == (D("0.85"), D("0.98"), (D("0.80"), D("0.85")))
+    assert (s.min_seconds_left, s.sigma_lookback_s, s.min_sigma_history_s, s.trend_lookback_s) == (20, 300, 120, 10)
+    assert s.stake_usd == D("5")
+    assert all(type(v) is Decimal for v in (s.z_go, s.z_hold, s.z_watch, s.ask_min, s.ask_max, s.stake_usd,
+                                             *s.avoid_band))
+
+
+@pytest.mark.parametrize(("change", "match"), [
+    ({"z_go": 2.5}, "quoted string"),
+    ({"stake_usd": 5}, "quoted string"),
+    ({"z_watch": "abc"}, "not a number"),
+    ({"z_hold": "-1"}, "positive"),
+    ({"z_hold": "2.6"}, "z_watch < z_hold < z_go"),
+    ({"z_watch": "2.3"}, "z_watch < z_hold < z_go"),
+    ({"ask_min": "0.98"}, "ask_min < ask_max"),
+    ({"ask_max": "1"}, "between 0 and 1"),
+    ({"avoid_band": ["0.80", "0.86"]}, "must not overlap"),
+    ({"avoid_band": ["0.85", "0.80"]}, "must not overlap"),
+    ({"avoid_band": ["0.80"]}, "two prices"),
+    ({"avoid_band": [0.8, 0.85]}, "quoted string"),
+    ({"min_sigma_history_s": 300}, "below sigma_lookback_s"),
+    ({"min_seconds_left": 300}, "outside"),
+    ({"trend_lookback_s": 0}, "outside"),
+    ({"stake_usd": "100000"}, "display text only"),
+])
+def test_strategy_is_validated(raw: dict, change: dict, match: str) -> None:
+    raw["strategy"].update(change)
+    with pytest.raises(ConfigError, match=match):
         parse_config(raw)
