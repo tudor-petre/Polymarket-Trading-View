@@ -88,7 +88,20 @@
     </article>
   </section>
 
-  <main id="coins" class="coin-grid"></main>
+  <section class="coins-col">
+    <article id="slot" class="card slot">
+      <div class="slot-row">
+        <span class="eyebrow">Slot</span>
+        <span id="slot-go" class="slot-go"><span class="slot-muted">No coin is GO</span></span>
+        <span id="slot-stake" class="slot-muted slot-right"></span>
+      </div>
+      <div class="slot-row">
+        <span id="slot-warn" class="slot-warn is-quiet">–</span>
+        <span id="slot-rules" class="slot-muted slot-right num"></span>
+      </div>
+    </article>
+    <main id="coins" class="coin-grid"></main>
+  </section>
 </div>
 
 </div>
@@ -103,6 +116,12 @@
         <span class="risk-pill risk-none num">Risk —</span>
         <span class="coin-age ages num"></span>
       </span>
+    </div>
+    <div class="strat">
+      <span class="strat-state strat-none num">–</span>
+      <span class="strat-z num"></span>
+      <span class="strat-reason"></span>
+      <span class="strat-warn hidden">Don't add</span>
     </div>
     <div class="coin-facts">
       <div class="fact"><span class="fact-label">To beat</span><span class="fact-value ptb num"></span></div>

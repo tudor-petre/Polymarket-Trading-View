@@ -84,6 +84,14 @@ This section **overrides** the sizes above where they differ.
 - **Display formatting (page only, string-based, no float math):** price to beat and spot as `$59,401.39` (dollar sign and thousands separators from the exact strings); lead with thousands separators; alert asks with trailing zeros stripped (`0.960` → `0.96`).
 - **Smaller windows:** below 640 px tall, or under 1200 px wide (when the columns would wrap), the page scrolls instead of clipping.
 
+## Strategy row and slot panel (2026-12-02, strategy indicator step 3)
+Data comes from the snapshot (`coins[].strategy`, `slot`, `strategy_cfg`; computed in `view/strategy.py`). The page only displays it; every threshold and the stake come from `strategy_cfg`.
+- **Coin card:** one row under the header: state pill `.strat-state` (13px/700: GO `--up`/white, WATCH `--last`/`--last-ink`, NO `#2A2F3B`/`--muted`, NO DATA and none transparent with a `--border-2` inset line), then `z 2.7 ↑` (13px mono), the reason (12px muted, ellipsis), and a "Don't add" pill (Down alert tokens) when flagged.
+- **Whole-card state (class toggles):** `.coin.is-go`: `--alert-up-bg` tint, `--up` border + 1px inset shadow (2px look). `.coin.is-watch`: `--last` border. `.coin.is-dont-add`: `--alert-down-border` border + inset, declared after `is-go` so red overrides green. NO / NO DATA: normal card. The border stays 1px; the extra pixel is an inset box-shadow, so no state changes the card size.
+- **Slot panel** (`#slot`, above the coin grid in `.coins-col`): two fixed rows. Row 1: "SLOT", the GO chips ("BTC Up · z 3.1", Up/Down colours) or "No coin is GO", and "Stake $5 flat · one bet per direction per slot" on the right. Row 2: "Same direction = one bet. Best: BTC (z 3.1)" (amber, hidden with `visibility` when there is no conflict, so the cards never jump), and the rule legend on the right. The page cannot see positions: it only warns.
+- All new text is at most 16px, so the latest-alert card stays the largest element.
+- **Spacing to fit 1230×700** (measured: cards clipped 19 px before): slot padding 7px 14px, row gap 2px, rows 22px; coin card padding 12px 14px, gap 7px; fact lines gap 0; tile padding 6px 12px. No font size changed. With every state shown, each card has ~9 px to spare at 1230×700.
+
 ### States
 - Disconnected: full-width banner above the clock card, bg `#2B1518`, border `#5A2328`, title `#FFD3D5`, detail `#E0A9AC`, with reconnect countdown; prices greyed.
 - No window (maintenance?), key rejected, clock offset ≥5 s: surface cards with a 40px icon tile, 17px title, 14px muted explanation, one status line. Same wording as the current page.

@@ -377,3 +377,92 @@ def test_every_risk_field_the_page_reads_exists(cfg) -> None:
                        clock=ClockInfo(None, None), alerts=[])
     for key in set(re.findall(r"\br\.(\w+)", JS)):
         assert key in s["coins"][0]["risk"], f"r.{key}"
+
+
+# ------------------------------------------------------- strategy row and slot panel
+
+
+def test_index_html_has_no_style_attribute_at_all() -> None:
+    assert "style=" not in HTML.lower()
+
+
+def test_slot_panel_and_strategy_row_structure() -> None:
+    ids = set(re.findall(r'\bid="([\w-]+)"', HTML))
+    assert {"slot", "slot-go", "slot-stake", "slot-warn", "slot-rules"} <= ids
+    col = HTML.split('<section class="coins-col">', 1)[1].split("</section>", 1)[0]
+    assert col.index('id="slot"') < col.index('id="coins"')            # the panel sits above the coin grid
+    template = HTML.split('<template id="coin-template">', 1)[1].split("</template>", 1)[0]
+    for cls in ("strat", "strat-state", "strat-z", "strat-reason", "strat-warn"):
+        assert re.search(rf'class="[^"]*\b{cls}\b', template), cls
+    assert template.index('class="strat"') < template.index('class="coin-facts"')
+
+
+def test_every_strategy_class_the_js_sets_is_styled() -> None:
+    for cls in ("is-go", "is-watch", "is-dont-add", "strat-go", "strat-watch", "strat-no", "strat-nodata",
+                "strat-none", "slot-chip", "slot-up", "slot-down", "slot-muted", "is-quiet"):
+        assert cls in JS, cls
+        assert re.search(rf"\.{cls}\b", CSS), cls
+
+
+def test_every_card_state_class_is_styled_without_changing_the_card_size() -> None:
+    go, watch, dont = _rule(".coin.is-go"), _rule(".coin.is-watch"), _rule(".coin.is-dont-add")
+    assert "var(--alert-up-bg)" in go and "border-color: var(--up)" in go and "inset 0 0 0 1px var(--up)" in go
+    assert "border-color: var(--last)" in watch
+    assert "var(--alert-down-border)" in dont and "inset 0 0 0 1px var(--alert-down-border)" in dont
+    assert CSS.index(".coin.is-dont-add") > CSS.index(".coin.is-go")    # same specificity: red overrides green
+    for rule in (go, watch, dont):                                      # colour only: 1px border stays 1px
+        assert not re.search(r"\bborder(-width)?\s*:|padding|margin|outline-offset", rule), rule
+    assert "border: 1px solid" in _rule(".card")
+
+
+def test_js_handles_every_strategy_state() -> None:
+    from view import strategy
+
+    for st in (strategy.GO, strategy.WATCH, strategy.NO, strategy.NO_DATA):
+        assert re.search(rf'["\s{{]"?{re.escape(st)}"?:', JS), st
+
+
+def test_every_strategy_field_the_page_reads_exists(cfg) -> None:
+    from tests.test_state import coin, go_assessment, NOW
+    from view.exchange import parse_market
+    from view.markets import window_from_market
+    from view.state import ClockInfo, build_snapshot
+    from view.strategy import slot_summary
+    from tests.conftest import load_fixture
+
+    w, _ = window_from_market(parse_market(load_fixture("market_resolved_btc_5m.json")["market"]), cfg)
+    slot = slot_summary([("BTC", go_assessment("3.1")), ("ETH", go_assessment("2.7"))])
+    s = build_snapshot(cfg, now_ms=NOW, coins=[coin(w, strategy=go_assessment())], book_state="connected",
+                       spot_connected={}, clock=ClockInfo(None, None), alerts=[], slot=slot)
+    for var, obj in (("st", s["coins"][0]["strategy"]), ("g", s["slot"]["go"][0]),
+                     ("grp", s["slot"]["same_direction"][0]), ("sc", s["strategy_cfg"])):
+        keys = set(re.findall(rf"\b{var}\.(\w+)", JS))
+        assert keys, var
+        for key in keys:
+            assert key in obj, f"{var}.{key}"
+    assert "c.strategy" in JS and "s.slot" in JS and "s.strategy_cfg" in JS
+
+
+def test_no_threshold_or_stake_is_hard_coded_in_js() -> None:
+    # Whole numbers only (a comment example like "$59,401.39" is not the stake "$5").
+    for literal in ("2.5", "2.3", "2.0", "0.85", "0.98", "0.80", "85", "98", "120", "$5"):
+        assert not re.search(rf"(?<![\w.]){re.escape(literal)}(?![\w.,])", JS), literal
+    assert "stake_usd:" not in JS
+    for field in ("sc.stake_usd", "sc.z_go", "sc.z_hold", "sc.ask_min_c", "sc.ask_max_c"):
+        assert field in JS, field
+
+
+def test_alerts_stay_the_largest_element() -> None:
+    sizes = re.findall(r"(?m)^\.(?:strat|slot)[^{]*\{[^}]*font-size:\s*(\d+)px", CSS)
+    assert sizes and max(map(int, sizes)) <= 16
+    assert "font-size: 13px" in _rule(".strat-state")
+    assert re.search(r"font-size:\s*clamp\(28px", _rule(".latest-title"))
+    assert "flex: 1 1 520px" in _rule(".alerts-col")
+
+
+def test_coins_column_keeps_the_no_scroll_layout() -> None:
+    col = _rule(".coins-col")
+    assert "min-height: 0" in col and "max-height: 100%" in col and "flex: 1 1 640px" in col
+    assert "min-height: 0" in _rule(".coin-grid") and "flex: 0 0 auto" in _rule(".slot")
+    m = re.search(r"@media \(max-height: 639px\)[^{]*\{(.*?)\n\}", CSS, re.S)
+    assert ".coins-col" in m.group(1)

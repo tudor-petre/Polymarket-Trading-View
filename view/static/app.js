@@ -26,6 +26,10 @@
     clock_unchecked: ["info", "Checking the clock", "Checking the clock before opening the order books…"],
   };
   const PTB_TEXT = { waiting: "waiting…", given_up: "not published", none: "–" };
+  // Strategy indicator (computed server-side in view/strategy.py). Display maps only: every
+  // threshold and the stake come from the snapshot's strategy_cfg, never from this file.
+  const STRAT_CLASS = { GO: "strat-go", WATCH: "strat-watch", NO: "strat-no", "NO DATA": "strat-nodata" };
+  const TREND = { up: "↑", down: "↓" };
 
   const $ = (id) => document.getElementById(id);
   let snap = null;
@@ -252,6 +256,43 @@
     q(".down-bid").textContent = centsText(c.down.bid_c);
     q(".side-up").classList.toggle("leader", c.leader === "Up");
     q(".side-down").classList.toggle("leader", c.leader === "Down");
+    renderStrategy(node, c.strategy);
+  }
+
+  function renderStrategy(node, st) {
+    const q = (sel) => node.querySelector(sel);
+    const state = q(".strat-state");
+    node.classList.toggle("is-go", !!st && st.state === "GO");
+    node.classList.toggle("is-watch", !!st && st.state === "WATCH");
+    node.classList.toggle("is-dont-add", !!st && st.dont_add);
+    q(".strat-warn").classList.toggle("hidden", !(st && st.dont_add));
+    if (!st) {
+      state.textContent = "–";
+      state.className = "strat-state num strat-none";
+      q(".strat-z").textContent = "";
+      q(".strat-reason").textContent = "";
+      return;
+    }
+    state.textContent = st.side ? `${st.state} · ${st.side}` : st.state;
+    state.className = `strat-state num ${STRAT_CLASS[st.state] ?? "strat-none"}`;
+    q(".strat-z").textContent = st.z === null ? "–" : `z ${st.z}${st.trend ? ` ${TREND[st.trend]}` : ""}`;
+    q(".strat-reason").textContent = st.reason;
+  }
+
+  // ------------------------------------------------------------ slot risk panel
+
+  function renderSlot(s) {
+    const sc = s.strategy_cfg;
+    const chips = s.slot.go.map((g) =>
+      el("span", `slot-chip num ${g.side === "Up" ? "slot-up" : "slot-down"}`, `${g.coin} ${g.side} · z ${g.z}`));
+    if (!chips.length) chips.push(el("span", "slot-muted", "No coin is GO"));
+    $("slot-go").replaceChildren(...chips);
+    const warn = s.slot.same_direction.map((grp) =>
+      `Same direction = one bet. Best: ${grp.best_coin} (z ${grp.best_z})`).join(" · ");
+    $("slot-warn").textContent = warn || "–";
+    $("slot-warn").classList.toggle("is-quiet", !warn);
+    $("slot-stake").textContent = `Stake $${sc.stake_usd} flat · one bet per direction per slot`;
+    $("slot-rules").textContent = `GO z ≥ ${sc.z_go} · ask ${sc.ask_min_c}–${sc.ask_max_c}¢ · hold z ≥ ${sc.z_hold}`;
   }
 
   // ------------------------------------------------------------ pills and states
@@ -323,6 +364,7 @@
     renderStates(s);
     renderPills(s);
     s.coins.forEach(renderCoin);
+    renderSlot(s);
     renderLatest(s.latest_price_alert);
     renderRecent(s.alerts);
     renderLevels(s);
