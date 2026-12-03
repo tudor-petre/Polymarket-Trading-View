@@ -15,7 +15,7 @@ Loops (each restarted after an unexpected error, never crashing the app):
   ``CLOCK_RECHECK_S``.
 - tick (``TICK_HZ``): subscribes current + next windows, samples books and spot, runs
   the pure alert rules and the strategy indicator, sends alerts to the notifier,
-  rebuilds the snapshot.
+  rebuilds the snapshot, then calls ``on_snapshot`` (the page server's push) at once.
 - price levels are ALSO checked on every book update (``on_book``, called by the book
   feed), so a crossing is heard without waiting for the tick. Both paths share one state.
 
@@ -99,6 +99,7 @@ class App:
         self._ptb_polled_ms: dict[str, int] = {}
         self._stop = asyncio.Event()
         self.snapshot_data: dict = {}
+        self.on_snapshot: Callable[[], None] | None = None   # called right after each tick's snapshot
 
     # ------------------------------------------------------------------ events
 
@@ -401,6 +402,11 @@ class App:
         for ws in self.windows.values():                  # forget windows that have closed
             for o in [o for o in ws if o < open_now]:
                 del ws[o]
+        if self.on_snapshot is not None:                  # push to the page now, not on a timer
+            try:
+                self.on_snapshot()
+            except Exception:                             # a page problem must never break the tick
+                log.exception("snapshot push failed")
 
     # ------------------------------------------------------------------- loops
 

@@ -104,4 +104,4 @@ phases:                       # seconds into the window: wait < risk < safe < la
 
 server:
   port: 8787                  # http://127.0.0.1:8787 (never 0.0.0.0)
-  push_hz: 5                  # page updates per second, at most 5
+  push_hz: 5                  # max page updates per second (pushed right after each tick; at most 5)

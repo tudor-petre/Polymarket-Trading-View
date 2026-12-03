@@ -83,3 +83,13 @@ def test_args_defaults_and_flags() -> None:
 def test_bad_port_is_refused(bad: str) -> None:
     with pytest.raises(SystemExit):
         parse_args(["--port", bad])
+
+
+def test_run_live_pushes_after_each_tick() -> None:
+    """The page server is driven by the app's tick, not by a timer of its own."""
+    src = (REPO / "view" / "__main__.py").read_text(encoding="utf-8")
+    body = src.split("async def run_live", 1)[1]
+    assert "app.on_snapshot = server.push" in body
+    assert body.index("server = PageServer(") < body.index("app.on_snapshot = server.push") < body.index("await app.run()")
+    server_src = (REPO / "view" / "server.py").read_text(encoding="utf-8")
+    assert "_push_loop" not in server_src and "create_task" not in server_src

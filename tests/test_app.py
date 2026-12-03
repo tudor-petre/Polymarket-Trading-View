@@ -743,3 +743,36 @@ def test_two_coins_go_up_make_one_bet_with_the_best(cfg) -> None:
     slot = app.snapshot_data["slot"]
     assert [g["coin"] for g in slot["go"]] == ["BTC", "ETH"]
     assert slot["same_direction"] == [{"side": "Up", "count": 2, "best_coin": "BTC", "best_z": slot["go"][0]["z"]}]
+
+
+# ------------------------------------------------------------------ push after each tick
+
+
+def test_on_snapshot_runs_once_per_tick_after_the_snapshot_is_built(cfg) -> None:
+    app = ready_app(cfg)
+    seen = []
+    app.on_snapshot = lambda: seen.append(app.snapshot_data["now_ms"])
+    for t in (W + 1_000, W + 1_250, W + 1_500):
+        app.tick(t)
+    assert seen == [W + 1_000, W + 1_250, W + 1_500]          # once per tick, with THAT tick's snapshot
+
+
+def test_a_failing_push_is_logged_and_never_breaks_the_tick(cfg, caplog) -> None:
+    app = ready_app(cfg)
+
+    def boom() -> None:
+        raise RuntimeError("page gone")
+
+    app.on_snapshot = boom
+    with caplog.at_level(logging.ERROR, logger="view.app"):
+        app.tick(W + 2_000)
+        app.tick(W + 2_250)
+    assert app.snapshot_data["now_ms"] == W + 2_250
+    assert caplog.text.count("snapshot push failed") == 2
+
+
+def test_no_push_hook_by_default(cfg) -> None:
+    app = ready_app(cfg)
+    assert app.on_snapshot is None
+    app.tick(W + 3_000)                                         # no error without a page server
+    assert app.snapshot_data["now_ms"] == W + 3_000

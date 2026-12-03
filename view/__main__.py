@@ -127,6 +127,7 @@ async def run_live(cfg, formatter, *, voice: bool) -> int:
     notifier.start_prepare(cfg.assets)               # pre-render phrases in the background
     app = App(cfg, reader=reader, notifier=notifier, connector=connector)
     server = PageServer(cfg.server.port, lambda: app.snapshot_data, push_hz=cfg.server.push_hz)
+    app.on_snapshot = server.push                    # push right after each tick (max push_hz/s)
     try:
         await server.start()
     except OSError as exc:

@@ -97,7 +97,7 @@ requirements.txt   # pinned
 - **Strategy row** per coin card (state pill, z and trend, reason, "Don't add") with whole-card GO / WATCH / don't-add borders, and the **slot risk panel** above the coins; see `docs/ui-redesign.md` "Strategy row and slot panel". Thresholds and the stake come from `strategy_cfg`, never from JS.
 - Per-coin data age; grey out and say "Stale" past the stale threshold. Status cards for disconnected, key rejected, clock offset ≥ 5 s and "no window (maintenance?)"; a reconnect countdown when the page loses its connection.
 - System fonts only (no font files, no external requests); no inline styles or scripts; all price arithmetic (cents, lead side, next level) is done server-side with Decimal.
-- Updates pushed over a local WebSocket, throttled to about 5 per second.
+- Updates pushed over a local WebSocket right after each 4 Hz tick (no separate timer), at most `server.push_hz` (5) per second; a too-soon push is deferred, never dropped.
 
 ## Strategy indicator (display and alerts only; settings under `strategy:` in `config.yaml`)
 `view/strategy.py`: pure, **Decimal only** (sigma, sd and z included; no float exception to rule 5).

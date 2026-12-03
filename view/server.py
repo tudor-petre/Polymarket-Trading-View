@@ -13,12 +13,17 @@ Security rules (CLAUDE.md hard rule 3, plan Revision 1):
   scripts, styles and connections are limited to this server.
 - The browser is never listened to: messages it sends are discarded (max 1 KB, larger
   ones close the connection). There is nothing it could ask for in phase 1.
+
+Pushing: there is no timer. The app calls :meth:`PageServer.push` right after each tick
+has built the snapshot, so the page sees a change as soon as the tick that picked it up.
+At most ``push_hz`` pushes a second: a push that comes too soon after the last one is
+not dropped but deferred to the earliest allowed moment (one pending push, which sends
+the LATEST snapshot when it fires). An unchanged snapshot is never resent.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 from collections.abc import Callable
@@ -56,8 +61,8 @@ def allowed_origins(port: int) -> frozenset[str]:
 
 
 class PageServer:
-    """Serves the page and pushes ``snapshot()`` to every open page at most ``push_hz``
-    times a second (only when it changed)."""
+    """Serves the page and, when :meth:`push` is called (after each app tick), sends
+    ``snapshot()`` to every open page: at most ``push_hz`` times a second, only when it changed."""
 
     def __init__(self, port: int, snapshot: Callable[[], dict], *, push_hz: int = 5,
                  static_dir: Path = STATIC_DIR) -> None:
@@ -67,8 +72,9 @@ class PageServer:
         self._static = static_dir
         self.clients: set[ServerConnection] = set()
         self._server: Any = None
-        self._pusher: asyncio.Task | None = None
+        self._pending: asyncio.TimerHandle | None = None   # one deferred push (rate cap), or None
         self._last_sent: str | None = None
+        self._last_sent_at: float | None = None             # event-loop clock of the last broadcast
         self.refused = 0                          # requests refused by the Host/Origin/path rules
 
     # ---------------------------------------------------------------- lifecycle
@@ -77,14 +83,12 @@ class PageServer:
         self._server = await serve(self._handler, HOST, self.port, process_request=self._process_request,
                                    max_size=MAX_INBOUND_BYTES, ping_interval=20, ping_timeout=20)
         self.port = self._server.sockets[0].getsockname()[1]
-        self._pusher = asyncio.create_task(self._push_loop(), name="push")
         log.info("page at http://%s:%d (local only)", HOST, self.port)
 
     async def stop(self) -> None:
-        if self._pusher is not None:
-            self._pusher.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._pusher
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
@@ -146,16 +150,32 @@ class PageServer:
     def _encode(self) -> str:
         return json.dumps(self._snapshot(), separators=(",", ":"))
 
-    async def _push_loop(self) -> None:
-        while True:
-            await asyncio.sleep(self._interval_s)
-            if not self.clients:
-                continue
-            try:
-                text = self._encode()
-            except Exception:
-                log.exception("snapshot failed")
-                continue
-            if text != self._last_sent:
-                self._last_sent = text
-                broadcast(self.clients, text)
+    def push(self) -> None:
+        """Send the current snapshot now (called by the app right after each tick). Too soon
+        after the last send: deferred to the earliest allowed moment instead, coalescing any
+        further calls, so the page still gets the newest state and never more than push_hz/s."""
+        if not self.clients or self._pending is not None:
+            return                                   # nobody to send to, or a deferred push will
+        loop = asyncio.get_running_loop()
+        if self._last_sent_at is not None:
+            due = self._last_sent_at + self._interval_s
+            if loop.time() < due:
+                self._pending = loop.call_at(due, self._deferred_push)
+                return
+        self._send_now(loop)
+
+    def _deferred_push(self) -> None:
+        self._pending = None
+        if self.clients:
+            self._send_now(asyncio.get_running_loop())
+
+    def _send_now(self, loop: asyncio.AbstractEventLoop) -> None:
+        try:
+            text = self._encode()
+        except Exception:
+            log.exception("snapshot failed")
+            return
+        if text != self._last_sent:
+            self._last_sent = text
+            self._last_sent_at = loop.time()
+            broadcast(self.clients, text)

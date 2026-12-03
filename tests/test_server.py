@@ -173,30 +173,120 @@ async def test_pushes_snapshots_and_ignores_the_browser(server) -> None:
         assert first == {"n": 0, "price": "0.91"}
         await ws.send("please place an order")                   # ignored: nothing to ask for
         server.state["n"] = 1
+        server.push()                                            # what the app does after each tick
         update = json.loads(await asyncio.wait_for(ws.recv(), 2))
         assert update["n"] == 1
 
 
+async def _open(server):
+    ws = await connect(f"ws://127.0.0.1:{server.port}/ws", origin=f"http://127.0.0.1:{server.port}")
+    await asyncio.wait_for(ws.recv(), 2)                         # the snapshot sent on connect
+    return ws
+
+
+async def _drain(ws, seconds: float) -> list[dict]:
+    got, loop = [], asyncio.get_running_loop()
+    t_end = loop.time() + seconds
+    while (left := t_end - loop.time()) > 0:
+        try:
+            got.append(json.loads(await asyncio.wait_for(ws.recv(), left)))
+        except TimeoutError:
+            break
+    return got
+
+
 async def test_push_rate_is_at_most_push_hz(server) -> None:
-    async with connect(f"ws://127.0.0.1:{server.port}/ws", origin=f"http://127.0.0.1:{server.port}") as ws:
-        await ws.recv()
+    ws = await _open(server)
+    try:
         loop = asyncio.get_running_loop()
-        received, t_end = 0, loop.time() + 1.0
-        while loop.time() < t_end:
-            server.state["n"] += 1                               # always changed: worst case
-            try:
-                await asyncio.wait_for(ws.recv(), max(0.01, t_end - loop.time()))
-                received += 1
-            except TimeoutError:
-                break
-        assert 3 <= received <= 6                                # ~5 per second
+        t_end = loop.time() + 1.0
+        while loop.time() < t_end:                               # worst case: a push every 10 ms
+            server.state["n"] += 1
+            server.push()
+            await asyncio.sleep(0.01)
+        got = await _drain(ws, 0.4)                              # let a deferred push land
+        assert 4 <= len(got) <= 7                                # ~5 per second over ~1.2 s, never 100
+        assert got[-1]["n"] == server.state["n"]                 # the LATEST state still arrives
+    finally:
+        await ws.close()
+
+
+async def test_nothing_is_pushed_without_a_tick(server) -> None:
+    """No timer any more: the page only gets what push() (called after each tick) sends."""
+    ws = await _open(server)
+    try:
+        server.state["n"] = 5
+        assert await _drain(ws, 0.6) == []
+    finally:
+        await ws.close()
+
+
+async def test_push_is_immediate_when_allowed(server) -> None:
+    ws = await _open(server)
+    try:
+        await asyncio.sleep(0.25)                                # past the 200 ms cap since the last send
+        loop = asyncio.get_running_loop()
+        server.state["n"] = 1
+        t0 = loop.time()
+        server.push()
+        msg = json.loads(await asyncio.wait_for(ws.recv(), 1))
+        assert msg["n"] == 1 and loop.time() - t0 < 0.05
+    finally:
+        await ws.close()
+
+
+async def test_too_soon_push_is_deferred_not_dropped(server) -> None:
+    ws = await _open(server)
+    try:
+        await asyncio.sleep(0.25)
+        loop = asyncio.get_running_loop()
+        server.state["n"] = 1
+        server.push()
+        first = json.loads(await asyncio.wait_for(ws.recv(), 1))
+        t_first = loop.time()
+        await asyncio.sleep(0.02)
+        server.state["n"] = 2
+        server.push()                                            # too soon: deferred ...
+        server.state["n"] = 3
+        server.push()                                            # ... and coalesced with this one
+        second = json.loads(await asyncio.wait_for(ws.recv(), 1))
+        waited = loop.time() - t_first
+        assert (first["n"], second["n"]) == (1, 3)               # newest state, sent once
+        assert 0.15 <= waited <= 0.35                            # at the 200 ms cap, not dropped
+        assert await _drain(ws, 0.4) == []                       # no duplicate
+    finally:
+        await ws.close()
+
+
+async def test_push_without_clients_does_nothing(server) -> None:
+    server.state["n"] = 9
+    server.push()
+    assert server._pending is None and server._last_sent is None
+
+
+async def test_stop_cancels_a_pending_push(static_dir: Path) -> None:
+    state = {"n": 0}
+    s = PageServer(0, lambda: dict(state), push_hz=5, static_dir=static_dir)
+    await s.start()
+    ws = await _open(s)
+    state["n"] = 1
+    s.push()                                                     # too soon after the connect send? no:
+    state["n"] = 2                                               # the connect send does not count, so
+    s.push()                                                     # this second push is the deferred one
+    assert s._pending is not None
+    await s.stop()
+    assert s._pending is None
+    await ws.close()
 
 
 async def test_unchanged_snapshot_is_not_resent(server) -> None:
     async with connect(f"ws://127.0.0.1:{server.port}/ws", origin=f"http://127.0.0.1:{server.port}") as ws:
         await ws.recv()
         server.state["n"] = 7
+        server.push()
         await asyncio.wait_for(ws.recv(), 2)
+        await asyncio.sleep(0.25)
+        server.push()                                            # a tick with nothing new
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(ws.recv(), 0.6)                # nothing new: nothing sent
 
